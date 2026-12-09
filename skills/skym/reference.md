@@ -60,7 +60,7 @@ Read this when [SKILL.md](SKILL.md) is not enough: which parameters an endpoint 
 | `DATASTORE_UNREACHABLE` | the local probe fails twice | critical | the workload view's `state.datastore.detail` |
 | `REPLICATION_LAG` | lag > 30 s | critical at > 5 min | `state.datastore.replication_lag_s` |
 | `ENDPOINT_DOWN` | 2 probes without an answer or with a bad status | critical for no answer or 5xx, else warn | the app's services: running means a proxy, DNS or certificate between |
-| `CERT_EXPIRING` | the served certificate expires within 14 days | critical within 7 days | `cert_expires_at` |
+| `CERT_EXPIRING` | the served certificate expires within 30 days | critical within 7 days | `cert_expires_at` |
 | `APP_MISSING` | a configured application has no container on its host | critical in `prod`, else warn | removed on purpose, or a failed deploy |
 | `APP_EXCEPTIONS` | in 15 min: ≥ 5 failed for good, ≥ 50 retries, or ≥ 10 `_stderr` lines | critical at ≥ 20 failed for good | `/api/exceptions` for the groups and a sample |
 

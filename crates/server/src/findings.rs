@@ -127,7 +127,7 @@ fn status_text(status: u16) -> String {
 fn expiring(not_after: Timestamp, now: Timestamp) -> Option<(Severity, String)> {
     let left = not_after.duration_since(now);
     let day = SignedDuration::from_hours(24);
-    if left > day * 14 {
+    if left > day * 30 {
         return None;
     }
     let date = not_after.strftime("%Y-%m-%d");
@@ -352,16 +352,16 @@ mod tests {
     }
 
     #[test]
-    fn certificates_warn_two_weeks_ahead_and_turn_critical_in_the_last_week() {
+    fn certificates_warn_thirty_days_ahead_and_turn_critical_in_the_last_week() {
         let cert = |days| judged(&[], &probe(Ok(200), Some(days)));
         let at_day = |d: i64| at(d * 86_400).strftime("%Y-%m-%d").to_string();
-        assert_eq!(cert(15), []);
+        assert_eq!(cert(31), []);
         assert_eq!(
-            cert(14),
+            cert(30),
             [(
                 IncidentCode::CertExpiring,
                 Severity::Warn,
-                format!("certificate expires {} (in 14d)", at_day(14))
+                format!("certificate expires {} (in 30d)", at_day(30))
             )]
         );
         assert_eq!(cert(8)[0].1, Severity::Warn);

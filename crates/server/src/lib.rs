@@ -1,5 +1,6 @@
 //! skym-server: receives reports from hosts, keeps incidents, serves the query API.
 
+pub mod alerts;
 pub mod api;
 pub mod config;
 pub mod db;

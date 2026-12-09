@@ -37,6 +37,7 @@ token_sha256 = "…"
 | --- | --- | --- |
 | `GET /api` | How do I use this? | Endpoint descriptions |
 | `GET /api/overview` | Where is something wrong right now? | `problems`: every open, unmuted incident, worst and oldest first, each with its application (`app`, else it is its host's own); `hosts`: every host with its status, last report age, load, memory, disks and applications, most urgent first |
+| `GET /api/alerts` | What is worth alerting someone about? | Open, unmuted incidents that alert: `CERT_EXPIRING`, warn or critical, and any other critical one; with `since`, also those that reached critical and resolved since then. See [alerts](#alerts) |
 | `GET /api/apps` | Which applications exist, where, and are they up? | Every application (compose project, or lone container or systemd unit) with its name, environment, note, status, URLs, open incidents, its `workloads` (image, run state, restart policy, ports, memory against its limit, CPUs kept busy as `cpu_cores`, restarts in the last hour), its latest `deploys`, `exceptions_1h` and `tags` (its host's and its own); most urgent first |
 | `GET /api/apps/{host}/{project}` | What is this application, and how is it? | The application and its workloads; lone containers and systemd units at `/api/apps/{host}/{project}/{service}` |
 | `GET /api/hosts` | Which hosts are there, and how loaded? | The overview's `hosts`: also the system (`os`, `kernel`, `arch`, `cpu_count`, `boot_time`, `docker_version`, `agent_version`), the address it reports from (`ip`), its `tags`, how busy its CPUs were (`cpu_percent`, `iowait_percent`, `steal_percent`: shares of all CPUs since the previous report), its network traffic (`net_rx_bytes_per_s`, `net_tx_bytes_per_s`, physical interfaces only), what it uses beyond its workloads (`other_cpu_cores`, `other_memory_bytes`: busy CPUs and memory less what the running workloads of its latest report use, never below zero, a workload without a reading counting as none; the memory is a lower bound, as workloads' page cache is not in the host's used memory) and every disk's size, free space and inodes |
@@ -65,6 +66,7 @@ An incident about a workload carries that workload's summary (`workload`: image,
 
 | Endpoint | Parameters |
 | --- | --- |
+| `alerts` | `since`: also the critical incidents resolved since then (none by default) |
 | `timeline` | `host` (required), `workload` (`project/service`), `since` (default `6h`), `limit` |
 | `incidents` | `status` (`open` \| `resolved`, default `open`), `host`, `code`, `since`, `include_muted` (default `false`), `limit` |
 | `exceptions` | `host` (required), `workload`, `class` (`application` \| `business`), `since` (default `1h`), `limit` |
@@ -139,6 +141,35 @@ An incident about a workload carries that workload's summary (`workload`: image,
 ```
 
 `hosts` also carry each host's own open incidents (`incidents`, `info_count`). The per-customer grouping (`customers`) is gone: hosts and applications carry `tags` instead.
+
+## Alerts
+
+`GET /api/alerts` says what deserves someone's attention now, so that a watcher calling it every minute needs no rules of its own. It keeps no state: the same incidents always give the same alerts.
+
+- An open `CERT_EXPIRING` alerts as soon as it opens, warn (30 days ahead) or critical (7 days).
+- Any other incident alerts once open and critical. It opened after its confirming matches (2 for most codes), so a single failed probe never alerts.
+- Other warnings (a filling disk) and `info` do not alert; nor do pending or muted incidents (muted as in the overview).
+- With `since` (a duration or an RFC 3339 timestamp), incidents that reached critical and resolved since then are listed too, with their `resolved_at` and peak severity: a problem that came and went between two calls is not missed.
+
+```json
+{
+  "ts": "2026-12-09T12:00:00Z",
+  "alerts": [
+    {
+      "id": "1842",
+      "severity": "warn",
+      "code": "CERT_EXPIRING",
+      "subject": "endpoint:https://shop.example.com/",
+      "app": "web-1/shop",
+      "detail": "certificate expires 2027-01-07 (in 29d)",
+      "opened_at": "2026-12-09T11:58:00Z",
+      "link": "/api/apps/web-1/shop"
+    }
+  ]
+}
+```
+
+`id` is the incident's: the same for as long as it lasts, and when it reopens. `ts` is the server's time of the answer; pass it as the next call's `since` and the caller's clock does not matter. `link` is where to read more: the workload, else the application, else the host. Alerts are worst first, then oldest first. `skym-view watch` turns these answers into changes (see the [CLI](cli.md#skym-view-watch)).
 
 ## Errors
 
