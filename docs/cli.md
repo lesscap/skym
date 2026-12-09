@@ -139,3 +139,30 @@ Every Docker call has a deadline. Reading logs tries `tail` first and falls back
 `skym agent` runs as a dedicated `skym` user under systemd, with the unit in [`deploy/skym.service`](../deploy/skym.service). See [installation](install.md).
 
 Releases will be static (musl) binaries for amd64 and arm64 with SHA-256 checksums, published on GitHub Releases. Until then, build from source.
+
+## `skym-view watch`
+
+`skym-view`, the reader's terminal view of the server, also checks the alerts once for a scheduler (cron, launchd, a loop) to run every minute or so:
+
+```sh
+skym-view watch [--server <url>]
+```
+
+It reads [`GET /api/alerts`](api.md#alerts), compares the answer with the last check, prints each change as a JSON line on stdout, and exits. It sends no notification itself: what reads its output decides how to deliver each change. Nothing changed, nothing is printed. The connection is the view's: `SKYM_URL` and `SKYM_TOKEN`, from the environment or `~/.config/skym/env`.
+
+```json
+{"key":"skym:1842","change":"opened","severity":"warn","title":"CERT_EXPIRING endpoint:https://shop.example.com/ (web-1/shop)","detail":"certificate expires 2027-01-07 (in 29d)","at":"2026-12-09T11:58:00Z","link":"/api/apps/web-1/shop"}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `key` | `skym:<incident id>`, the same for one problem from start to end; `skym:source` for the server itself |
+| `change` | `opened`: a new alert. `escalated`: its severity rose (told once per rise). `resolved`: it is over, or no longer alerts. `flapped`: it opened and resolved between two checks. `source_down`: the server could not be read 3 times in a row. `source_up`: it can be read again after that |
+| `severity` | `warn` or `critical`; `warn` for `source_down` and `source_up` |
+| `title`, `detail` | What it is, and the server's detail |
+| `at` | When it happened, UTC: for `flapped` and `resolved`, when it resolved |
+| `link` | Where to read more in the query API; absent for `source_*` and for an alert gone from the answer |
+
+The first check, without a state yet, tells every open alert as `opened`. The state, `~/.local/state/skym/watch.json`, holds the server's time of the last good check (the next asks what resolved since), the open alerts told, and the failures in a row; it belongs to `skym-view` alone.
+
+Exit codes: 0 when the check ran, the server reached or not (not reaching it is a change too); 1 when the state cannot be read or written; 2 when the connection is not configured. Warnings, such as a failed read, go to stderr.

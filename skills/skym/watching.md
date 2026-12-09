@@ -22,6 +22,20 @@ For an agent that runs on a schedule, reads skym on its own and decides what is 
 5. **Decide.** Speak only when something is new: one message, worst first, problems with one cause told as one. Otherwise say nothing. Once a day, a short digest: what opened and resolved, what is still open and for how long (long-standing ones in one line), anything you noticed.
 6. **Remember**, then signal that you ran (a dead man's switch such as healthchecks.io, if your deployment has one), so that your own silence is noticed.
 
+## Woken by an alert
+
+Something else checks skym every minute (`skym-view watch`) and wakes you with one change: a JSON line with its `key`, `change`, `severity`, `title`, `detail`, `at` and `link`. You explain it; you do not decide whether it is worth telling (skym did) nor deliver it.
+
+1. **Read `link`.** It is the workload, application or host the alert is about: its status, other open incidents, recent deploys and exceptions. For `flapped`, the problem is over: say how long it lasted and whether it came back before (`/api/incidents?status=resolved&since=7d`).
+2. **Read what happened around `at`.** `GET /api/timeline?host=<host>&since=<an hour before at>` (with `workload=` for a workload's alert): a deploy, a restart, an OOM kill or a configuration change just before it is the first suspect.
+3. **Weigh the evidence by code.**
+   - `CERT_EXPIRING`: the date in `detail`, and whether the application's other URLs serve the same certificate (`cert_expires_at` in `/api/apps/...`). A certificate bought by hand will not renew itself.
+   - `ENDPOINT_DOWN`: the application's workloads. Running means something between them and the URL: a reverse proxy, DNS, a certificate. Several applications on one host down at once point at the host or its network.
+   - `WORKLOAD_DOWN`, `CRASH_LOOP`, `OOM_KILLED`: `exit_code`, memory against its limit, `/api/exceptions` for the workload.
+   - `HEARTBEAT_LOST`: one host, or all of them ("all hosts silent" points at the server or its network).
+   - `source_down`: skym itself cannot be read; nothing else can be judged until it is back.
+4. **Answer** where you were woken: the likely cause and the evidence for it, or what you could not tell and where to look (see what skym cannot tell, in [SKILL.md](SKILL.md)). Several alerts with one cause: say so once.
+
 ## Memory
 
 A small file you rewrite each run, for example:

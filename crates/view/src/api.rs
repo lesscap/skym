@@ -1,6 +1,9 @@
 //! The query API of `skym-server`, read into the core view types.
 
+use jiff::Timestamp;
+use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use skym_core::rules::Severity;
 use skym_core::subject::{AppKey, HostId, WorkloadKey, encode};
 use skym_core::view::{
     AppList, AppView, ExceptionList, HostView, IncidentList, Overview, Timeline, WorkloadView,
@@ -35,6 +38,38 @@ pub enum Payload {
     Timeline(Timeline),
     Apps(AppList),
     App(AppView),
+}
+
+/// `GET /api/alerts`: what is worth alerting someone about, as the server judges it.
+#[derive(Deserialize, Debug, Clone, PartialEq)]
+pub struct AlertList {
+    /// The server's time of the answer.
+    pub ts: Timestamp,
+    pub alerts: Vec<Alert>,
+}
+
+#[derive(Deserialize, Debug, Clone, PartialEq)]
+pub struct Alert {
+    pub id: String,
+    pub severity: Severity,
+    pub code: String,
+    pub subject: String,
+    #[serde(default)]
+    pub app: Option<String>,
+    pub detail: String,
+    pub opened_at: Timestamp,
+    /// Set on a critical incident that resolved since the `since` asked for.
+    #[serde(default)]
+    pub resolved_at: Option<Timestamp>,
+    pub link: String,
+}
+
+/// The path of `alerts`: the open alerts, and with `since` those resolved since then too.
+pub fn alerts_path(since: Option<Timestamp>) -> String {
+    since.map_or_else(
+        || "/api/alerts".into(),
+        |t| format!("/api/alerts?since={}", encode(&t.to_string())),
+    )
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -96,19 +131,23 @@ impl Client {
 
     pub async fn fetch(&self, request: &Request) -> Result<Payload, FetchError> {
         Ok(match request {
-            Request::Overview => Payload::Overview(self.get(request).await?),
-            Request::Muted => Payload::Muted(self.get(request).await?),
-            Request::Host(_) => Payload::Host(self.get(request).await?),
-            Request::Workload(_) => Payload::Workload(self.get(request).await?),
-            Request::Exceptions(_) => Payload::Exceptions(self.get(request).await?),
-            Request::Timeline { .. } => Payload::Timeline(self.get(request).await?),
-            Request::Apps => Payload::Apps(self.get(request).await?),
-            Request::App(_) => Payload::App(self.get(request).await?),
+            Request::Overview => Payload::Overview(self.get(&request.path()).await?),
+            Request::Muted => Payload::Muted(self.get(&request.path()).await?),
+            Request::Host(_) => Payload::Host(self.get(&request.path()).await?),
+            Request::Workload(_) => Payload::Workload(self.get(&request.path()).await?),
+            Request::Exceptions(_) => Payload::Exceptions(self.get(&request.path()).await?),
+            Request::Timeline { .. } => Payload::Timeline(self.get(&request.path()).await?),
+            Request::Apps => Payload::Apps(self.get(&request.path()).await?),
+            Request::App(_) => Payload::App(self.get(&request.path()).await?),
         })
     }
 
-    async fn get<T: DeserializeOwned>(&self, request: &Request) -> Result<T, FetchError> {
-        let url = format!("{}{}", self.server, request.path());
+    pub async fn alerts(&self, since: Option<Timestamp>) -> Result<AlertList, FetchError> {
+        self.get(&alerts_path(since)).await
+    }
+
+    async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, FetchError> {
+        let url = format!("{}{path}", self.server);
         let response = self
             .http
             .get(url)
@@ -159,5 +198,8 @@ mod tests {
         assert_eq!(Request::Exceptions("x".into()).path(), "/api/exceptions?host=x&since=1h");
         assert_eq!(Request::App("y/nile".parse().unwrap()).path(), "/api/apps/y/nile");
         assert_eq!(Request::App("i/-/hb bs".parse().unwrap()).path(), "/api/apps/i/-/hb%20bs");
+        assert_eq!(alerts_path(None), "/api/alerts");
+        let since: Timestamp = "2026-12-09T12:00:00Z".parse().unwrap();
+        assert_eq!(alerts_path(Some(since)), "/api/alerts?since=2026-12-09T12%3A00%3A00Z");
     }
 }

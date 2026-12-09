@@ -1,6 +1,7 @@
 use super::snapshot::{MAX_ROWS, Snapshot};
 use super::views;
 use super::{ApiError, AppState, ReportingAddr, ReportingHost};
+use crate::alerts::{self, AlertList};
 use crate::ingest::{IngestError, MAX_AHEAD, ingest};
 use crate::lifecycle::Incident;
 use crate::store::{history, incidents};
@@ -39,6 +40,7 @@ pub async fn index() -> Json<Value> {
     Json(json!({
         "endpoints": [
             { "path": "/api/overview", "answers": "where is something wrong right now: problems (each with its app, else its host) and hosts" },
+            { "path": "/api/alerts", "params": "since (critical incidents resolved since then too)", "answers": "what is worth alerting someone about: expiring certificates and open critical incidents, unmuted" },
             { "path": "/api/apps", "answers": "which applications exist, where, and are they up" },
             { "path": "/api/apps/{host}/{project}", "answers": "this application: its note, URLs and services (lone containers and systemd units: /api/apps/{host}/{project}/{service})" },
             { "path": "/api/hosts", "answers": "every host: status, resources, applications" },
@@ -79,6 +81,35 @@ pub async fn overview(State(s): State<AppState>) -> ApiResult<Overview> {
     let open = snap.views(&s, &snap.open);
     let apps = snap.apps(&s, &open);
     Ok(Json(views::overview(&s.cfg, &snap.hosts, &apps, &snap.workloads, &open, snap.now)))
+}
+
+#[derive(Deserialize)]
+pub struct AlertQuery {
+    since: Option<String>,
+}
+
+pub async fn alerts(
+    State(s): State<AppState>,
+    Query(q): Query<AlertQuery>,
+) -> ApiResult<AlertList> {
+    let snap = Snapshot::read(&s).await?;
+    let parse =
+        |v: &str| parse_since(v, snap.now).map_err(|e| ApiError::bad_request(e.to_string()));
+    let from = q.since.as_deref().map(parse).transpose()?;
+    let resolved = match from {
+        Some(from) => {
+            s.store
+                .call(move |c| Ok(incidents::listed(c, false, None, None, from, MAX_ROWS)?))
+                .await?
+        }
+        None => Vec::new(),
+    };
+    // One that resolved between the two reads stays open here: the next `since` (this `ts`)
+    // still finds it resolved.
+    let resolved = resolved.into_iter().filter(|r| !snap.open.iter().any(|o| o.id == r.id));
+    let rows: Vec<Incident> = snap.open.iter().cloned().chain(resolved).collect();
+    let pairs: Vec<_> = rows.iter().cloned().zip(snap.views(&s, &rows)).collect();
+    Ok(Json(AlertList { ts: snap.now, alerts: alerts::select(&pairs, from) }))
 }
 
 pub async fn hosts(State(s): State<AppState>) -> ApiResult<HostList> {

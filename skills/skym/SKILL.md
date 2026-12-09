@@ -14,6 +14,7 @@ curl -fsS -H "Authorization: Bearer $SKYM_TOKEN" "$SKYM_URL/api/overview"
 ## Endpoints
 
 - `/api/overview`: what is wrong now (`problems`), and every host in brief.
+- `/api/alerts?since=…`: what deserves attention: expiring certificates and open critical incidents, and critical ones resolved since then.
 - `/api/apps`, `/api/apps/{host}/{project}`: applications, their workloads, URLs, deploys and exception counts.
 - `/api/hosts`, `/api/hosts/{host}`: hosts, their resources, disks and workloads.
 - `/api/hosts/{host}/workloads/{project}/{service}`: one workload in full, with its recent events and exceptions.
@@ -44,4 +45,4 @@ Responses carry `links` to drill down; `GET /api` lists parameters. Fields, para
 
 Say so rather than guess, and point at the host itself. On a watched host, `skym status --json` and `skym exceptions` show the same view in more detail.
 
-Running on a schedule to watch on your own? Read [watching.md](watching.md).
+Running on a schedule to watch on your own, or woken by an alert to explain it? Read [watching.md](watching.md).

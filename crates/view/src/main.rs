@@ -8,10 +8,12 @@ mod filter;
 mod names;
 mod problems;
 mod ui;
+mod watch;
+mod watch_diff;
 
 use api::Client;
 use app::{App, Key, Msg, update};
-use clap::Parser;
+use clap::{Parser, Subcommand};
 use jiff::Timestamp;
 use ratatui::DefaultTerminal;
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
@@ -24,8 +26,16 @@ use tokio::sync::mpsc;
 #[command(name = "skym-view", version, about = "A terminal view of skym-server (read-only)")]
 struct Args {
     /// Server URL, instead of SKYM_URL
-    #[arg(long)]
+    #[arg(long, global = true)]
     server: Option<String>,
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Check the alerts once and print what changed since the last check, as JSON lines
+    Watch,
 }
 
 #[tokio::main(flavor = "current_thread")]
@@ -46,6 +56,15 @@ async fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    if let Some(Command::Watch) = args.command {
+        return match watch::run(&client).await {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("error: {e:#}");
+                ExitCode::from(1)
+            }
+        };
+    }
     let theme = ui::Theme { color: std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty()) };
     let mut terminal = ratatui::init();
     let result = run(&mut terminal, client, theme).await;

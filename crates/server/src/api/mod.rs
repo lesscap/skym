@@ -61,6 +61,7 @@ pub fn router(state: AppState) -> Router {
     let read = Router::new()
         .route("/api", get(handlers::index))
         .route("/api/overview", get(handlers::overview))
+        .route("/api/alerts", get(handlers::alerts))
         .route("/api/hosts", get(handlers::hosts))
         .route("/api/hosts/{host}", get(handlers::host))
         .route("/api/hosts/{host}/workloads/{project}/{service}", get(handlers::workload))
