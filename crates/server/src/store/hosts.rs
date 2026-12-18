@@ -193,6 +193,37 @@ pub fn archive_stale(c: &Connection, before: Timestamp, now: Timestamp) -> rusql
     )
 }
 
+/// Archives container workloads absent from a complete container listing (systemd units are
+/// declared separately and left untouched). Returns the archived keys.
+pub fn archive_missing_containers(
+    c: &Connection,
+    host: &str,
+    present: &[&WorkloadKey],
+    now: Timestamp,
+) -> rusqlite::Result<Vec<WorkloadKey>> {
+    let mut stmt = c.prepare(
+        "SELECT project, service FROM workloads
+         WHERE host = ?1 AND archived_at IS NULL AND project <> '_systemd'",
+    )?;
+    let rows: Vec<WorkloadKey> = stmt
+        .query_map([host], |r| {
+            Ok(WorkloadKey { host: host.to_string(), project: r.get(0)?, service: r.get(1)? })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    let gone: Vec<WorkloadKey> = rows.into_iter().filter(|k| !present.contains(&k)).collect();
+    if gone.is_empty() {
+        return Ok(gone);
+    }
+    let mut update = c.prepare(
+        "UPDATE workloads SET archived_at = ?1 WHERE host = ?2 AND project = ?3 AND service = ?4",
+    )?;
+    let at = ts(now);
+    for k in &gone {
+        update.execute(params![&at, &k.host, &k.project, &k.service])?;
+    }
+    Ok(gone)
+}
+
 pub fn archived(c: &Connection) -> rusqlite::Result<Vec<WorkloadKey>> {
     let mut stmt =
         c.prepare("SELECT host, project, service FROM workloads WHERE archived_at IS NOT NULL")?;

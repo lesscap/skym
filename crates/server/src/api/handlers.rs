@@ -179,11 +179,24 @@ pub async fn timeline(
     let subject =
         q.workload.as_deref().map(|w| workload_key(&host, w).map(Subject::Workload)).transpose()?;
     let n = limit(q.limit);
+    let endpoints: Vec<String> = s
+        .probed
+        .iter()
+        .filter(|e| e.app.host == host)
+        .map(|e| Subject::Endpoint(e.url.clone()).to_string())
+        .collect();
     let (changes, events) = s
         .store
         .call(move |c| {
             Ok((
-                incidents::changes(c, &host, subject.as_ref(), from, n + 1)?,
+                incidents::changes_with_endpoints(
+                    c,
+                    &host,
+                    subject.as_ref(),
+                    &endpoints,
+                    from,
+                    n + 1,
+                )?,
                 history::events(c, &host, subject.as_ref(), from, n + 1)?,
             ))
         })

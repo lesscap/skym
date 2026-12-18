@@ -159,14 +159,30 @@ pub fn changes(
     since: Timestamp,
     limit: usize,
 ) -> rusqlite::Result<Vec<LogEntry>> {
+    changes_with_endpoints(c, host, subject, &[], since, limit)
+}
+
+/// Incident changes for a host, including endpoint incidents whose application runs on `host`
+/// when `subject` is `None`.
+pub fn changes_with_endpoints(
+    c: &Connection,
+    host: &str,
+    subject: Option<&Subject>,
+    endpoints: &[String],
+    since: Timestamp,
+    limit: usize,
+) -> rusqlite::Result<Vec<LogEntry>> {
+    let endpoints_json = serde_json::to_string(endpoints).expect("serializable");
     let mut stmt = c.prepare(
         "SELECT l.ts, i.subject, i.code, l.change, l.severity, l.detail FROM incident_log l
          JOIN incidents i ON i.id = l.incident_id
-         WHERE i.host = ?1 AND (?2 IS NULL OR i.subject = ?2) AND l.ts >= ?3
+         WHERE ((?2 IS NOT NULL AND i.host = ?1 AND i.subject = ?2)
+                OR (?2 IS NULL AND (i.host = ?1 OR i.subject IN (SELECT value FROM json_each(?5)))))
+           AND l.ts >= ?3
          ORDER BY l.ts DESC LIMIT ?4",
     )?;
     let rows = stmt.query_map(
-        params![host, subject.map(Subject::to_string), ts(since), limit as i64],
+        params![host, subject.map(Subject::to_string), ts(since), limit as i64, endpoints_json],
         |r| {
             Ok(LogEntry {
                 ts: parsed(r.get(0)?)?,

@@ -186,6 +186,10 @@ pub struct WorkloadState {
     /// standby, not a workload down.
     #[serde(default)]
     pub stop_allowed: bool,
+    /// Reading this workload's logs failed in this pass: its `APP_EXCEPTIONS` is unobserved,
+    /// not recovered.
+    #[serde(default)]
+    pub logs_failed: bool,
 }
 
 impl WorkloadState {

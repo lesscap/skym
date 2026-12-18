@@ -103,7 +103,7 @@ is_workload(c) ⇔ c.restart_policy ∈ {always, unless-stopped, on-failure}
 
 several containers with one key (old and new during a redeploy) ⇒ keep the running one, then the newest
 
-workload absent from reports for 7 days ⇒ archived
+workload absent from a complete container listing (`containers_listed`) ⇒ archived at once (systemd units and incomplete listings: archived after 7 days)
 ```
 
 Short-lived containers (jobs, CI, `--rm`) are only counted in host state. They are not tracked individually and their logs are not read.
@@ -179,7 +179,7 @@ now − host.last_seen > 3 × report_interval ⇒ open Incident { subject: host,
 | `DISK_FILLING` | Mount | A mount is nearly full, or projected to fill up soon |
 | `LOG_UNBOUNDED` | Host | Containers on the `json-file` log driver without a size limit, listed in the detail |
 | `DATASTORE_UNREACHABLE` | Workload (Datastore) | A discovered database does not answer a local probe |
-| `REPLICATION_LAG` | Workload (Datastore) | Postgres standby lags behind |
+| `REPLICATION_LAG` | Workload (Datastore) | Postgres primary reports replication lag (`pg_stat_replication`) |
 | `ENDPOINT_DOWN` | Endpoint | No answer, or an unexpected status, from the server's probe |
 | `CERT_EXPIRING` | Endpoint | TLS certificate expires soon (read from the probe's handshake) |
 | `APP_EXCEPTIONS` | Workload | Application-class exception groups above a threshold |

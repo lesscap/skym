@@ -71,14 +71,16 @@ pub fn deploys(c: &Connection, since: Timestamp) -> rusqlite::Result<Vec<Event>>
     rows.collect()
 }
 
-/// Application-class exceptions per workload since `since` (every report counts its own).
+/// Application-class exceptions per workload since `since` (every report counts its own;
+/// `_PROTOCOL_ERROR` points at the application's logging, not a production failure).
 pub fn application_exceptions(
     c: &Connection,
     since: Timestamp,
 ) -> rusqlite::Result<BTreeMap<WorkloadKey, u32>> {
     let mut stmt = c.prepare(
         "SELECT host, project, service, SUM(count) FROM exception_groups
-         WHERE class = 'application' AND report_ts >= ?1 GROUP BY host, project, service",
+         WHERE class = 'application' AND code <> '_PROTOCOL_ERROR' AND report_ts >= ?1
+         GROUP BY host, project, service",
     )?;
     let rows = stmt.query_map([ts(since)], |r| {
         let key = WorkloadKey { host: r.get(0)?, project: r.get(1)?, service: r.get(2)? };

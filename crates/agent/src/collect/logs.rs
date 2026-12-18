@@ -11,7 +11,7 @@ use jiff::Timestamp;
 use serde::Deserialize;
 use skym_core::model::ExceptionGroup;
 use skym_core::subject::WorkloadKey;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 use tokio::time::timeout;
 
@@ -29,6 +29,8 @@ pub struct Read {
     pub groups: Vec<ExceptionGroup>,
     /// The time of the last line read, per workload that had any.
     pub ends: BTreeMap<WorkloadKey, Timestamp>,
+    /// Workloads whose logs could not be read in this pass.
+    pub failed: BTreeSet<WorkloadKey>,
     pub errors: Vec<String>,
 }
 
@@ -42,14 +44,19 @@ pub async fn read(
     let ignored_hosts = |key: &WorkloadKey| {
         cfg.workload(&key.project, &key.service).map_or(&[][..], |w| &w.ignore_caddy_hosts)
     };
-    let results: Vec<Result<OneRead, String>> = stream::iter(targets)
-        .map(|(key, id, after)| read_one(docker, key, id, *after, detail, ignored_hosts(key)))
+    let results: Vec<Result<OneRead, (WorkloadKey, String)>> = stream::iter(targets)
+        .map(|(key, id, after)| async move {
+            read_one(docker, key, id, *after, detail, ignored_hosts(key))
+                .await
+                .map_err(|e| (key.clone(), e))
+        })
         .buffer_unordered(8)
         .collect()
         .await;
-    let (read, errors) = split(results);
+    let (read, failures) = split(results);
     let (groups, ends): (Vec<_>, Vec<_>) = read.into_iter().unzip();
-    Read { groups: groups.concat(), ends: ends.into_iter().flatten().collect(), errors }
+    let (failed, errors): (BTreeSet<_>, Vec<_>) = failures.into_iter().unzip();
+    Read { groups: groups.concat(), ends: ends.into_iter().flatten().collect(), failed, errors }
 }
 
 async fn read_one(

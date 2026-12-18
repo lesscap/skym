@@ -78,6 +78,14 @@ pub fn ingest(
     for w in &report.workloads {
         hosts::upsert_workload(&tx, w, agent, now)?;
     }
+    if report.containers_listed {
+        let present: Vec<&WorkloadKey> = report.workloads.iter().map(|w| &w.key).collect();
+        for key in hosts::archive_missing_containers(&tx, host, &present, now)? {
+            for active in incidents::active_for(&tx, &Subject::Workload(key))? {
+                incidents::apply(&tx, &lifecycle::retire(&active, report.ts), report.ts)?;
+            }
+        }
+    }
     for m in &report.host_state.mounts {
         hosts::insert_disk_sample(&tx, host, report.ts, m)?;
     }
@@ -115,8 +123,15 @@ fn evaluate_host(c: &Connection, r: &Report, apps: &[AppConfig]) -> rusqlite::Re
     found.extend(projections(c, r, &open)?);
     found.extend(missing_apps(r, apps));
     // An application is only seen in a complete listing, whatever else went right.
+    // A workload whose log read failed in this pass is unobserved for `APP_EXCEPTIONS`.
     let observed = |s: &Subject, code| match s {
         Subject::App(_) => r.containers_listed,
+        Subject::Workload(k) if code == IncidentCode::AppExceptions => {
+            match r.workloads.iter().find(|w| &w.key == k) {
+                Some(w) => !w.state.logs_failed,
+                None => r.errors.is_empty(),
+            }
+        }
         _ => r.errors.is_empty() || reported(r, s, code),
     };
     evaluate::apply(c, &merge(found), &active, observed, at)
