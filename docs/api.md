@@ -29,7 +29,7 @@ name = "ops-agent"
 token_sha256 = "…"
 ```
 
-`skym-server token` prints a new random token and the hash to configure. The server stores only token hashes. It logs the reader `name` and path of each request at `debug` level (`RUST_LOG=skym_server=debug`). Host tokens can only call `POST /api/report`, and reader tokens cannot report.
+`skym-server token` prints a new random token and the hash to configure. The server stores only token hashes. It logs the reader `name` and path of each request at `debug` level (`RUST_LOG=skym_server=debug`). Host tokens can only call `POST /api/report`, pinger tokens (`[[pingers]]`) can only call `POST /api/ping/{job}[/fail]`, and reader tokens cannot write.
 
 ## Endpoints
 
@@ -46,6 +46,8 @@ token_sha256 = "…"
 | `GET /api/timeline` | When did it start, and what else happened? | Incident changes (including endpoint incidents of that host's applications when `workload` is omitted) and events, merged and sorted by time |
 | `GET /api/incidents` | Incident history | Incidents |
 | `GET /api/exceptions` | Exception groups, including business failures | Exception groups |
+| `GET /api/jobs` | Are periodic jobs reporting on time and passing? | Every configured periodic job: schedule, last ok/fail, exit code, error, output snippet, next due time, incidents |
+| `POST /api/ping/{job}` | Report a periodic job run (pinger token) | `{"status": "ok"}` or `{"status": "failed", "error": "…"}`; takes `?exit_code=N` (default `0`) and up to 16 KiB body (JSON for `json_*` checks or plain-text summary). `POST /api/ping/{job}/fail` forces failure |
 | `GET /healthz` | Is the server up? | `ok`, no authentication |
 
 `{project}` is `-` for containers outside compose. Compose project names cannot be `-`, so there is no collision.
@@ -58,6 +60,7 @@ Every incident says what it belongs to, which is where to look next:
 | --- | --- | --- |
 | `workload:` | its application | the workload (`links.workload`) |
 | `endpoint:`, `app:` | its application | the application (`links.app`) |
+| `job:` | its application, if configured | the jobs list (`links.job`) |
 | `host:`, `mount:` | none: the host's own | the host (`links.host`) |
 
 An incident about a workload carries that workload's summary (`workload`: image, ports, memory, restarts, a failing healthcheck's output), so a reader can explain it without another call. `observed_since` on an incident is when skym started watching its subject (its host, or its URL's first probe): an incident opened about then may be older.

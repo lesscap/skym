@@ -65,6 +65,8 @@ fn subject_strings_round_trip_and_reject_malformed() {
         "app:y/nile",
         "app:i/-/hbbs",
         "app:x/_systemd/getty@tty1.service",
+        "job:chat-backup",
+        "job:dedao.daily_1",
     ];
     for s in valid {
         let subject: Subject = s.parse().unwrap();
@@ -89,6 +91,10 @@ fn subject_strings_round_trip_and_reject_malformed() {
         "app:y/-/",
         "app:y/nile/api",
         "app:a:b/nile",
+        "job:",
+        "job:Chat-Backup",
+        "job:a/b",
+        "job:a:b",
         "foo:x",
         "x",
     ];

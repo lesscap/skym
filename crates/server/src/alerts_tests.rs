@@ -40,13 +40,16 @@ fn alerts(incidents: &[Incident], mutes: &[Mute], since: Option<Timestamp>) -> V
         json_equals: Default::default(),
         app: "x/shop".parse().unwrap(),
     }];
-    let (stopped, hosts_seen, urls_seen) = (BTreeMap::new(), BTreeMap::new(), BTreeMap::new());
+    let (stopped, hosts_seen, urls_seen, jobs_seen) =
+        (BTreeMap::new(), BTreeMap::new(), BTreeMap::new(), BTreeMap::new());
     let cx = Context {
         mutes,
         stopped: &stopped,
         probed: &probed,
+        jobs: &[],
         hosts_seen: &hosts_seen,
         urls_seen: &urls_seen,
+        jobs_seen: &jobs_seen,
         now: at(20),
     };
     let pairs: Vec<_> = incidents.iter().map(|i| (i.clone(), incident_view(i, &cx))).collect();

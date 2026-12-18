@@ -62,9 +62,9 @@ struct AppKey {
 Host 1─* Workload 1─* ExceptionGroup
 Host 1─* App 1─* Workload        app(w) = (w.host, w.project, w.service if w.project ∈ {"-", "_systemd"})
 App 1─* Endpoint                 (an external app has endpoints only)
-Incident.subject ∈ Host ∪ Workload ∪ Mount ∪ Endpoint ∪ App
+Incident.subject ∈ Host ∪ Workload ∪ Mount ∪ Endpoint ∪ App ∪ Job
 Event.subject    ∈ Host ∪ Workload
-Incident.app     = app(w) for a workload, the endpoint's app, the app itself; none for a host or mount
+Incident.app     = app(w) for a workload, the endpoint's or job's app (if set), the app itself; none for a host, mount or standalone job
 ```
 
 There are no customers or other fixed groupings: hosts and applications carry tags, from the configuration, for grouping and filtering. An application has its host's tags and its own.
@@ -79,6 +79,7 @@ workload:<host>/<project>/<service>  workload:web-1/shop/search
 mount:<host>:<path>                  mount:web-1:/data
 endpoint:<url>                       endpoint:https://shop.example.com
 app:<host>/<project>[/<service>]     app:web-1/shop, app:web-1/-/redis
+job:<id>                             job:daily-backup
 ```
 
 Readers of the API keep a subject of a kind they do not know as it is; the configuration and the store reject it.
@@ -183,6 +184,8 @@ now − host.last_seen > 3 × report_interval ⇒ open Incident { subject: host,
 | `ENDPOINT_DOWN` | Endpoint | No answer, or an unexpected status, from the server's probe |
 | `CERT_EXPIRING` | Endpoint | TLS certificate expires soon (read from the probe's handshake) |
 | `APP_EXCEPTIONS` | Workload | Application-class exception groups above a threshold |
+| `JOB_MISSED` | Job | No successful push heartbeat within `every + grace` |
+| `JOB_FAILED` | Job | Push heartbeat reported a non-zero exit code, `/fail`, or failed `json_*` assertion |
 | `APP_MISSING` | App | A configured container application of which the host lists no container |
 
 Thresholds, open/resolve rules and muting are defined in [judgement rules](judgement.md).

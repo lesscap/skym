@@ -1,9 +1,11 @@
 //! Findings only the server can make: lost heartbeats, disk projection, probes and
 //! applications gone missing.
 
-use crate::config::AppConfig;
+use crate::config::{AppConfig, JobConfig};
 use crate::probe::{Probe, expected};
+use crate::store::jobs::JobRow;
 use jiff::{SignedDuration, Timestamp};
+use serde_json::Value;
 use skym_core::report::Report;
 use skym_core::rules::{Finding, IncidentCode, Severity};
 use skym_core::subject::{HostId, Subject};
@@ -164,6 +166,108 @@ pub fn missing_apps(r: &Report, apps: &[AppConfig]) -> Vec<Finding> {
             },
         })
         .collect()
+}
+
+/// Checks a job ping body against the job's JSON Pointer assertions. Returns `None` when
+/// every assertion passes or none are configured.
+pub fn job_check(cfg: &JobConfig, body: &[u8]) -> Option<String> {
+    if !cfg.has_assertions() {
+        return None;
+    }
+    let Ok(json) = serde_json::from_slice::<Value>(body) else {
+        return Some("body is not JSON".into());
+    };
+    for (pointer, want) in &cfg.json_equals {
+        match json.pointer(pointer) {
+            None => return Some(format!("{pointer} is missing")),
+            Some(got) if got != want => {
+                return Some(if got.is_object() || got.is_array() {
+                    format!("{pointer} is not the expected value")
+                } else {
+                    format!("{pointer} = {got}, expected {want}")
+                });
+            }
+            Some(_) => {}
+        }
+    }
+    for (pointer, min) in &cfg.json_min {
+        match json.pointer(pointer) {
+            None => return Some(format!("{pointer} is missing")),
+            Some(got) => match got.as_f64() {
+                None => return Some(format!("{pointer} is not a number")),
+                Some(n) if n < *min => return Some(format!("{pointer} = {n} < min {min}")),
+                Some(_) => {}
+            },
+        }
+    }
+    for (pointer, max) in &cfg.json_max {
+        match json.pointer(pointer) {
+            None => return Some(format!("{pointer} is missing")),
+            Some(got) => match got.as_f64() {
+                None => return Some(format!("{pointer} is not a number")),
+                Some(n) if n > *max => return Some(format!("{pointer} = {n} > max {max}")),
+                Some(_) => {}
+            },
+        }
+    }
+    None
+}
+
+/// A configured periodic job overdue past `every + grace` since its last successful ping
+/// (or since skym first started watching it, so a newly added job gets one full window).
+pub fn job_missed(cfg: &JobConfig, row: &JobRow, now: Timestamp) -> Option<Finding> {
+    let anchor = row.last_ok_at.unwrap_or(row.first_seen);
+    let deadline = anchor + cfg.every + cfg.grace;
+    if now <= deadline {
+        return None;
+    }
+    let overdue = format_duration(now.duration_since(deadline));
+    let detail = match row.last_ok_at {
+        Some(ok) => {
+            format!(
+                "overdue by {overdue} (last ok {} ago)",
+                format_duration(now.duration_since(ok))
+            )
+        }
+        None => format!(
+            "overdue by {overdue} (never succeeded since first watched {} ago)",
+            format_duration(now.duration_since(row.first_seen))
+        ),
+    };
+    Some(Finding {
+        subject: Subject::Job(cfg.id.clone()),
+        code: IncidentCode::JobMissed,
+        severity: cfg.severity,
+        detail,
+    })
+}
+
+/// Formats `(last_error, incident_detail)` for a failed job ping.
+pub fn job_failed_detail(
+    exit_code: i32,
+    explicit_fail: bool,
+    assert_err: Option<&str>,
+    output: Option<&str>,
+) -> (String, String) {
+    let error = match assert_err {
+        Some(err) => err.to_string(),
+        None if exit_code != 0 => format!("exit code {exit_code}"),
+        None if explicit_fail => "reported failed".into(),
+        None => "failed".into(),
+    };
+    let detail = match (assert_err, output.and_then(first_line)) {
+        (None, Some(line)) => format!("{error}: {line}"),
+        _ => error.clone(),
+    };
+    (error, detail)
+}
+
+fn first_line(text: &str) -> Option<String> {
+    let line = text.lines().map(str::trim).find(|l| !l.is_empty())?;
+    Some(match line.char_indices().nth(160) {
+        Some((end, _)) => format!("{}…", &line[..end]),
+        None => line.to_string(),
+    })
 }
 
 /// One finding per `(subject, code)`: the highest severity, details joined.

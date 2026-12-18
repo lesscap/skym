@@ -2,11 +2,12 @@
 //! heartbeat task evaluates `HEARTBEAT_LOST`; the probe task evaluates endpoints. None of
 //! them resolves another's incidents.
 
-use crate::config::Endpoint;
+use crate::config::{Endpoint, JobConfig};
 use crate::findings;
 use crate::lifecycle::{self, Incident};
 use crate::probe::Probe;
-use crate::store::{hosts, incidents, probes};
+use crate::store::jobs::JobRow;
+use crate::store::{hosts, incidents, jobs, probes};
 use jiff::{SignedDuration, Timestamp};
 use rusqlite::Connection;
 use skym_core::rules::{Finding, IncidentCode, rule};
@@ -97,4 +98,96 @@ pub fn probes_once(
     apply(&tx, &found, &active, observed, now)?;
     tx.commit()?;
     Ok(())
+}
+
+/// At most 2 KiB of UTF-8 diagnostic output kept from a job ping.
+const MAX_JOB_OUTPUT_BYTES: usize = 2048;
+
+pub struct PingOutcome {
+    pub ok: bool,
+    pub error: Option<String>,
+}
+
+/// Records one push heartbeat for `cfg` and immediately updates its incidents.
+/// A successful ping clears both `JOB_FAILED` and `JOB_MISSED`; a failed ping opens
+/// `JOB_FAILED` without moving `last_ok_at` or clearing `JOB_MISSED`.
+pub fn job_ping(
+    conn: &mut Connection,
+    cfg: &JobConfig,
+    exit_code: i32,
+    explicit_fail: bool,
+    body: &[u8],
+    now: Timestamp,
+) -> anyhow::Result<PingOutcome> {
+    let output = clip_output(body);
+    let assert_err =
+        if !explicit_fail && exit_code == 0 { findings::job_check(cfg, body) } else { None };
+    let failed = explicit_fail || exit_code != 0 || assert_err.is_some();
+    let subject = Subject::Job(cfg.id.clone());
+
+    let tx = conn.transaction()?;
+    let active = incidents::active_for(&tx, &subject)?;
+    let outcome = if !failed {
+        jobs::record_ok(&tx, &cfg.id, now, output.as_deref())?;
+        apply(&tx, &[], &active, |_, _| true, now)?;
+        PingOutcome { ok: true, error: None }
+    } else {
+        let (error, detail) = findings::job_failed_detail(
+            exit_code,
+            explicit_fail,
+            assert_err.as_deref(),
+            output.as_deref(),
+        );
+        jobs::record_fail(&tx, &cfg.id, now, exit_code, &error, output.as_deref())?;
+        let found =
+            [Finding { subject, code: IncidentCode::JobFailed, severity: cfg.severity, detail }];
+        apply(&tx, &found, &active, |_, code| code == IncidentCode::JobFailed, now)?;
+        PingOutcome { ok: false, error: Some(error) }
+    };
+    tx.commit()?;
+    Ok(outcome)
+}
+
+/// One overdue evaluation over all configured periodic jobs. Retires jobs removed from the
+/// configuration and touches only `JOB_MISSED` (`JOB_FAILED` stays until a succeeding ping).
+pub fn jobs_once(
+    conn: &mut Connection,
+    configured: &[JobConfig],
+    now: Timestamp,
+) -> anyhow::Result<()> {
+    let tx = conn.transaction()?;
+    for j in configured {
+        jobs::ensure(&tx, &j.id, now)?;
+    }
+    let ids: Vec<&str> = configured.iter().map(|j| j.id.as_str()).collect();
+    jobs::prune(&tx, &ids)?;
+    let (active, gone): (Vec<Incident>, Vec<Incident>) = incidents::active_jobs(&tx)?
+        .into_iter()
+        .partition(|i| matches!(&i.subject, Subject::Job(id) if ids.contains(&id.as_str())));
+    for i in &gone {
+        incidents::apply(&tx, &lifecycle::retire(i, now), now)?;
+    }
+    let rows: BTreeMap<String, JobRow> =
+        jobs::all(&tx)?.into_iter().map(|r| (r.id.clone(), r)).collect();
+    let found: Vec<Finding> =
+        configured.iter().filter_map(|j| findings::job_missed(j, rows.get(&j.id)?, now)).collect();
+    apply(&tx, &found, &active, |_, code| code == IncidentCode::JobMissed, now)?;
+    tx.commit()?;
+    Ok(())
+}
+
+fn clip_output(body: &[u8]) -> Option<String> {
+    let text = String::from_utf8_lossy(body);
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed.len() <= MAX_JOB_OUTPUT_BYTES {
+        return Some(trimmed.to_string());
+    }
+    let mut end = MAX_JOB_OUTPUT_BYTES;
+    while end > 0 && !trimmed.is_char_boundary(end) {
+        end -= 1;
+    }
+    Some(trimmed[..end].to_string())
 }

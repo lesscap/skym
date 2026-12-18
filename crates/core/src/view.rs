@@ -373,6 +373,46 @@ pub struct ExceptionList {
     pub truncated: bool,
 }
 
+/// One configured periodic job (push heartbeat).
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq)]
+pub struct JobOverview {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub note: Option<String>,
+    #[serde(default)]
+    pub app: Option<AppKey>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    /// Expected interval and grace window, e.g. `"24h (+15m)"`.
+    pub schedule: String,
+    pub status: Status,
+    /// When skym first started watching this job.
+    #[serde(default)]
+    pub observed_since: Option<Timestamp>,
+    #[serde(default)]
+    pub last_ok_at: Option<Timestamp>,
+    #[serde(default)]
+    pub last_fail_at: Option<Timestamp>,
+    #[serde(default)]
+    pub last_exit_code: Option<i32>,
+    #[serde(default)]
+    pub last_error: Option<String>,
+    #[serde(default)]
+    pub last_output: Option<String>,
+    /// When the next successful ping is due before `JOB_MISSED` opens.
+    #[serde(default)]
+    pub next_due_at: Option<Timestamp>,
+    #[serde(default)]
+    pub incidents: Vec<IncidentView>,
+}
+
+/// `GET /api/jobs`.
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq)]
+pub struct JobList {
+    pub jobs: Vec<JobOverview>,
+}
+
 /// Incident changes and events, by time.
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq)]
 pub struct Timeline {

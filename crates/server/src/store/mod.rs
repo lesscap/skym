@@ -4,6 +4,7 @@
 pub mod history;
 pub mod hosts;
 pub mod incidents;
+pub mod jobs;
 pub mod probes;
 
 use jiff::Timestamp;

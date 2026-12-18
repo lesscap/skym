@@ -63,6 +63,8 @@ N and M count reports, not minutes: the times below assume the default 60-second
 | `CERT_EXPIRING` | The certificate of an https answer expires within 30 days | critical within 7 days or expired | A certificate expiring later is served |
 | `APP_MISSING` | A configured container application has none of its containers, not even a stopped one, in 2 consecutive reports that listed every container (`containers_listed`). Not judged otherwise, nor while the host is silent; a systemd unit's absence is `WORKLOAD_DOWN` | critical when `env = "prod"`, else warn | 1 complete listing with it; removing it from the configuration retires the incident |
 | `APP_EXCEPTIONS` | Within 15 minutes: `final_count` ≥ 5, or non-final count ≥ 50, or `_stderr` count ≥ 10 | critical at `final_count` ≥ 20 | Below every threshold for 30 minutes |
+| `JOB_MISSED` | No successful `POST /api/ping/{job}` within `every + grace` of `last_ok_at` (or when skym first watched the job). A failed ping does not reset the timer | configured `severity` (default critical) | A successful ping arrives; removing the job from the configuration retires the incident |
+| `JOB_FAILED` | `POST /api/ping/{job}/fail`, non-zero `?exit_code`, or failing `json_equals` / `json_min` / `json_max` on the body | configured `severity` (default critical) | A successful ping arrives; removing the job from the configuration retires the incident |
 
 Notes:
 

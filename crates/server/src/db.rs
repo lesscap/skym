@@ -122,6 +122,18 @@ ALTER TABLE hosts ADD COLUMN remote_addr TEXT;
 CREATE INDEX exception_groups_ts ON exception_groups (report_ts);
 CREATE INDEX events_kind_ts ON events (kind, ts);
 "#,
+    // The latest push heartbeat of each configured periodic job; incident_log keeps the history.
+    r#"
+CREATE TABLE jobs (
+  id             TEXT PRIMARY KEY,
+  first_seen     TEXT NOT NULL,
+  last_ok_at     TEXT,
+  last_fail_at   TEXT,
+  last_exit_code INTEGER,
+  last_error     TEXT,
+  last_output    TEXT
+);
+"#,
 ];
 
 pub fn open(path: &Path) -> anyhow::Result<Connection> {

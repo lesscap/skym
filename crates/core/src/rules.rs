@@ -24,6 +24,8 @@ pub enum IncidentCode {
     AppExceptions,
     AppMissing,
     HealthcheckBroken,
+    JobMissed,
+    JobFailed,
     #[serde(other)]
     Unknown,
 }
@@ -43,7 +45,7 @@ pub enum Severity {
 }
 
 impl IncidentCode {
-    pub const ALL: [IncidentCode; 14] = [
+    pub const ALL: [IncidentCode; 16] = [
         IncidentCode::HeartbeatLost,
         IncidentCode::WorkloadDown,
         IncidentCode::WorkloadUnhealthy,
@@ -58,6 +60,8 @@ impl IncidentCode {
         IncidentCode::AppExceptions,
         IncidentCode::AppMissing,
         IncidentCode::HealthcheckBroken,
+        IncidentCode::JobMissed,
+        IncidentCode::JobFailed,
     ];
 
     /// The wire name, as serialized.
@@ -77,6 +81,8 @@ impl IncidentCode {
             IncidentCode::AppExceptions => "APP_EXCEPTIONS",
             IncidentCode::AppMissing => "APP_MISSING",
             IncidentCode::HealthcheckBroken => "HEALTHCHECK_BROKEN",
+            IncidentCode::JobMissed => "JOB_MISSED",
+            IncidentCode::JobFailed => "JOB_FAILED",
             IncidentCode::Unknown => "UNKNOWN",
         }
     }
@@ -144,7 +150,7 @@ pub const fn rule(code: IncidentCode) -> Rule {
         ReplicationLag => (1, 5, None),
         AppExceptions => (1, 30, None),
         HeartbeatLost | CrashLoop | OomKilled | DiskFilling | LogUnbounded | CertExpiring
-        | Unknown => (1, 1, None),
+        | JobMissed | JobFailed | Unknown => (1, 1, None),
     };
     Rule { open_after, resolve_after, decay_to_warn_after }
 }

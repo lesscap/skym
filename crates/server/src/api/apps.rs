@@ -128,6 +128,7 @@ fn belongs(i: &IncidentView, key: &AppKey, endpoints: &[EndpointOverview]) -> bo
         Subject::Workload(w) => key.contains(w),
         Subject::App(a) => a == key,
         Subject::Endpoint(url) => endpoints.iter().any(|e| e.url == *url),
+        Subject::Job(_) => i.app.as_ref() == Some(key),
         _ => false,
     }
 }
