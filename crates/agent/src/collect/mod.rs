@@ -229,7 +229,13 @@ async fn from_docker(
             Some(host::Target { key: wl.key.clone(), instance: format!("{id} {started}"), cpu })
         })
         .collect();
-    let workloads = probed.into_iter().map(|(wl, _)| wl).collect();
+    let workloads: Vec<Workload> = probed
+        .into_iter()
+        .map(|(mut wl, _)| {
+            wl.state.logs_failed = read.failed.contains(&wl.key);
+            wl
+        })
+        .collect();
     Ok(DockerOutput {
         workloads: standby::mark(&cfg.docker.blue_green, complete, workloads),
         transient,

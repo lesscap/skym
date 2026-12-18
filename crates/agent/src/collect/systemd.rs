@@ -91,6 +91,7 @@ fn workload(
         health_failing_streak: None,
         health_output: None,
         stop_allowed: false,
+        logs_failed: false,
     };
     (key, facts, state)
 }

@@ -72,14 +72,25 @@ pub fn exit_code(status: Status, partly_failed: bool, all_failed: bool) -> u8 {
 
 pub fn render(view: &HostView) -> String {
     let count = |s| view.incidents.iter().filter(|i| i.severity == s).count();
-    let summary = match (view.status, count(Severity::Critical), count(Severity::Warn)) {
+    let summary = match (
+        view.status,
+        count(Severity::Critical),
+        count(Severity::Warn),
+        count(Severity::Info),
+    ) {
         (Status::Unknown, ..) => "unknown: nothing could be collected".to_string(),
-        (_, 0, 0) => format!("ok · {} workloads", view.workloads.len()),
-        (_, c, w) => format!("{c} critical · {w} warn"),
+        (_, 0, 0, 0) => format!("ok · {} workloads", view.workloads.len()),
+        (_, 0, 0, info) => format!("ok · {} workloads · {info} info", view.workloads.len()),
+        (_, c, w, _) => format!("{c} critical · {w} warn"),
     };
     let width = view.incidents.iter().map(|i| short(&i.subject).len()).max().unwrap_or(0);
     let rows = view.incidents.iter().map(|i| {
-        let level = if i.severity == Severity::Critical { "CRIT" } else { "WARN" };
+        let level = match i.severity {
+            Severity::Critical => "CRIT",
+            Severity::Warn => "WARN",
+            Severity::Info => "INFO",
+            Severity::Unknown => "????",
+        };
         let code = i.code.as_str();
         format!("{level:<5} {:<width$}  {code:<22} {}", short(&i.subject), i.detail)
     });
@@ -162,6 +173,9 @@ mod tests {
         let plain = WorkloadKey { host: "x".into(), project: "-".into(), service: "legacy".into() };
         assert_eq!(short(&Subject::Workload(plain)), "legacy");
         assert_eq!(render(&host_view(&r, vec![])), "host x · ok · 3 workloads");
+        let info = finding(Subject::Host("x".into()), IncidentCode::LogUnbounded, Severity::Info);
+        let hygiene = render(&host_view(&r, vec![info]));
+        assert!(hygiene.starts_with("host x · ok · 3 workloads · 1 info\nINFO  host"), "{hygiene}");
     }
 
     #[test]

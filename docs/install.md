@@ -19,7 +19,7 @@ cargo zigbuild --release -p skym-server --target x86_64-unknown-linux-musl
 
    It prints the token and its SHA-256. The configuration holds only the hash; hand the token itself to the host or the reader.
 2. Write the configuration from [`deploy/server.example.toml`](../deploy/server.example.toml).
-3. Run it, for example as a container built from [`deploy/Dockerfile`](../deploy/Dockerfile), with the configuration at `/etc/skym/server.toml` and a volume at `/data`:
+3. Run it, for example as a container built from [`deploy/Dockerfile`](../deploy/Dockerfile), with the configuration mounted at `/etc/skym/server.toml` (the binary's own default without `--config` is `/etc/skym-server/config.toml`) and a volume at `/data`:
 
    ```sh
    docker build -t skym-server -f deploy/Dockerfile <dir holding the binary>

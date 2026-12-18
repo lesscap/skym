@@ -127,7 +127,7 @@ Every check is read-only.
 | Containers | Docker API: list, inspect, events, logs | `docker` group |
 | Memory | cgroup files | nothing |
 | OOM kills | Docker `oom` events and `State.OOMKilled` from inspect for containers; for the host, the `oom_kill` counter in `/proc/vmstat` | `docker` group |
-| Datastores | A protocol handshake from the host to the container's address (Postgres SSLRequest, Redis `PING`, MySQL greeting), no credentials. Postgres replication lag is queried with credentials read locally from inspect | `docker` group |
+| Datastores | A protocol handshake from the host to the container's address (Postgres SSLRequest, Redis `PING`, MySQL greeting), no credentials. Postgres replication lag is queried on a primary (`pg_stat_replication`) over port 5432 without TLS when `POSTGRES_PASSWORD` is present in its container environment | `docker` group |
 | systemd units | Unit state; listening sockets from `/proc/net/tcp*` | nothing |
 
 `skym` never runs `docker exec`. It does not execute anything inside containers.

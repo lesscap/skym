@@ -99,7 +99,11 @@ impl<'a> Agent<'a> {
             Err(e) => {
                 eprintln!("error: {e:#}; sending this report without storing it");
                 self.flush().await;
-                self.send_now(&report).await
+                let delivered = self.send_now(&report).await;
+                if delivered {
+                    self.read_through(&c, now);
+                }
+                delivered
             }
         };
         if !accounted {

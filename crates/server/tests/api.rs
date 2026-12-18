@@ -567,3 +567,75 @@ async fn applications_count_their_recent_deploys_and_errors() {
         .sum();
     assert_eq!(captain["exceptions_1h"].as_u64(), Some(in_hour), "the last hour's reports only");
 }
+
+#[tokio::test]
+async fn endpoint_incidents_appear_on_their_hosts_timeline() {
+    let shop = AppConfig {
+        probes: vec![AppProbe {
+            url: "https://shop.example.com/".into(),
+            expect: vec![],
+            headers: Headers::default(),
+            json_equals: Default::default(),
+        }],
+        ..app_config("x/shop", Some("prod"))
+    };
+    let partner = AppConfig {
+        probes: vec![AppProbe {
+            url: "https://partner.example.com/".into(),
+            expect: vec![],
+            headers: Headers::default(),
+            json_equals: Default::default(),
+        }],
+        ..app_config("external/partner", Some("prod"))
+    };
+    let (app, state) = app_configured(vec![], vec![shop, partner]);
+    assert_eq!(post(&app, &report(5)).await, StatusCode::OK);
+
+    let probed = state.probed.clone();
+    for m in [4, 3] {
+        let at = Timestamp::now() - SignedDuration::from_mins(m);
+        let pass: Vec<_> = probed
+            .iter()
+            .map(|e| {
+                (
+                    e.clone(),
+                    skym_server::probe::Probe {
+                        at,
+                        response: Ok(503),
+                        latency_ms: 40,
+                        cert_not_after: Some(at + SignedDuration::from_hours(24 * 5)),
+                        body_error: None,
+                    },
+                )
+            })
+            .collect();
+        let endpoints = probed.clone();
+        state.store.call(move |c| probes_once(c, &endpoints, &pass, at)).await.unwrap();
+    }
+
+    let timeline = get(&app, "/api/timeline?host=x&since=6h").await;
+    let subjects: Vec<(&str, &str)> = timeline["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|e| Some((e["subject"].as_str()?, e["code"].as_str()?)))
+        .collect();
+    assert!(
+        subjects.contains(&("endpoint:https://shop.example.com/", "ENDPOINT_DOWN"))
+            && subjects.contains(&("endpoint:https://shop.example.com/", "CERT_EXPIRING")),
+        "host timeline includes its apps' endpoint incidents: {subjects:?}"
+    );
+    assert!(
+        !subjects.iter().any(|(s, _)| s.contains("partner.example.com")),
+        "external app endpoints stay out of host x's timeline: {subjects:?}"
+    );
+    let workload_tl = get(&app, "/api/timeline?host=x&workload=captain/api&since=6h").await;
+    assert!(
+        !workload_tl["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["subject"].as_str().is_some_and(|s| s.starts_with("endpoint:"))),
+        "workload timeline stays scoped to that workload"
+    );
+}

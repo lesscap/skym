@@ -200,6 +200,8 @@ pub fn state_of(
             .map(|o| truncate(redact(o.trim()), 200)),
         // Decided against the whole listing, see `standby::mark`.
         stop_allowed: false,
+        // Decided when logs are read, see `collect::from_docker`.
+        logs_failed: false,
     }
 }
 

@@ -202,7 +202,7 @@ fn maintenance_archives_gone_workloads_and_applies_retention() {
         open_codes(&c).iter().all(|(s, _)| !s.starts_with("workload:")),
         "their incidents closed"
     );
-    let closed = incidents::changes(&c, "x", None, Timestamp::UNIX_EPOCH, 10).unwrap();
+    let closed = incidents::changes(&c, "x", None, &[], Timestamp::UNIX_EPOCH, 10).unwrap();
     assert_eq!(closed[0].change, Change::Resolved, "and the timeline says so");
     assert!(
         hosts::disk_samples(&c, "x", "/", Timestamp::UNIX_EPOCH).unwrap().is_empty(),
@@ -258,7 +258,7 @@ fn a_recurrence_within_half_an_hour_reopens_the_same_incident() {
         incidents::listed(&c, false, None, None, Timestamp::UNIX_EPOCH, 10).unwrap().is_empty(),
         "no second row"
     );
-    let changes: Vec<Change> = incidents::changes(&c, "x", None, Timestamp::UNIX_EPOCH, 10)
+    let changes: Vec<Change> = incidents::changes(&c, "x", None, &[], Timestamp::UNIX_EPOCH, 10)
         .unwrap()
         .into_iter()
         .map(|l| l.change)
@@ -278,7 +278,7 @@ fn a_server_restart_neither_confirms_nor_clears_a_lost_heartbeat() {
     };
     assert_eq!(after(&mut c, restarted + mins(1)), 1, "still open during the grace period");
     assert_eq!(after(&mut c, restarted + mins(4)), 1, "and after it");
-    let log = incidents::changes(&c, "x", None, Timestamp::UNIX_EPOCH, 10).unwrap();
+    let log = incidents::changes(&c, "x", None, &[], Timestamp::UNIX_EPOCH, 10).unwrap();
     assert_eq!(log.len(), 1, "no false resolve and reopen");
 }
 
@@ -445,4 +445,86 @@ fn recent_deployments_and_application_exceptions_are_read_by_time() {
         history::application_exceptions(&c, t0() + mins(1)).unwrap().is_empty(),
         "by report time"
     );
+    let mut proto = report(t0() + mins(61));
+    proto.exceptions = vec![ExceptionGroup {
+        workload: proto.workloads[0].key.clone(),
+        class: ExceptionClass::Application,
+        component: "_skym".into(),
+        code: "_PROTOCOL_ERROR".into(),
+        count: 9,
+        final_count: 9,
+        first_seen: proto.ts,
+        last_seen: proto.ts,
+        biz_keys: vec![],
+        sample: None,
+    }];
+    send(&mut c, &proto, proto.ts).unwrap();
+    assert!(
+        history::application_exceptions(&c, t0() + mins(61)).unwrap().is_empty(),
+        "protocol errors are not counted as application failures"
+    );
+}
+
+#[test]
+fn a_complete_listing_archives_deleted_containers_but_keeps_systemd_units() {
+    let mut c = db::open_in_memory().unwrap();
+    let at = |m| t0() + mins(m);
+    for m in [0, 1] {
+        send(&mut c, &listed(down(report(at(m)), 0)), at(m)).unwrap();
+    }
+    assert_eq!(
+        open_codes(&c),
+        [("workload:x/captain/api".to_string(), IncidentCode::WorkloadDown)]
+    );
+    assert_eq!(hosts::workloads(&c, "x").unwrap().len(), 3);
+
+    // Container captain/api removed, and systemd unit temporarily omitted (e.g. systemctl error).
+    let mut gone = listed(report(at(2)));
+    gone.workloads.retain(|w| w.key.project == "pg");
+    send(&mut c, &gone, at(2)).unwrap();
+    let remaining: Vec<String> = hosts::workloads(&c, "x")
+        .unwrap()
+        .into_iter()
+        .map(|w| format!("{}/{}", w.key.project, w.key.service))
+        .collect();
+    assert_eq!(
+        remaining,
+        ["_systemd/xray", "pg/main"],
+        "removed container archived at once; systemd unit untouched"
+    );
+    assert!(open_codes(&c).is_empty(), "removed container's incident is retired");
+
+    // Recreated later: unarchived cleanly.
+    send(&mut c, &listed(report(at(3))), at(3)).unwrap();
+    assert_eq!(hosts::workloads(&c, "x").unwrap().len(), 3);
+}
+
+#[test]
+fn a_failed_log_read_does_not_clear_app_exceptions() {
+    let mut c = db::open_in_memory().unwrap();
+    let at = |m| t0() + mins(m);
+    let mut burst = report(at(0));
+    burst.exceptions = vec![failures(&burst, 5)];
+    send(&mut c, &burst, at(0)).unwrap();
+    assert_eq!(
+        open_codes(&c),
+        [("workload:x/captain/api".to_string(), IncidentCode::AppExceptions)]
+    );
+    // 35 consecutive passes where log reading failed: never clears.
+    for m in 1..=35 {
+        let mut r = report(at(m));
+        r.workloads[0].state.logs_failed = true;
+        r.errors = vec!["logs captain/api: Docker did not answer within 3s".into()];
+        send(&mut c, &r, at(m)).unwrap();
+    }
+    assert_eq!(
+        open_codes(&c),
+        [("workload:x/captain/api".to_string(), IncidentCode::AppExceptions)],
+        "unobserved logs must not advance clear_streak"
+    );
+    // 30 clean passes after logs work again: resolves.
+    for m in 36..=65 {
+        send(&mut c, &report(at(m)), at(m)).unwrap();
+    }
+    assert!(open_codes(&c).is_empty());
 }

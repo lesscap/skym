@@ -98,6 +98,24 @@ async fn a_report_that_cannot_be_stored_is_sent_at_once() {
     );
     agent.pass().await;
     assert!(last_report(&server).await.is_some(), "a full disk does not silence the host");
+    assert!(agent.last_read.is_some(), "delivered directly, so the log window moves on");
+    std::fs::set_permissions(&outbox, std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[tokio::test]
+async fn an_unstored_report_that_fails_to_send_does_not_advance_cursors() {
+    use std::os::unix::fs::PermissionsExt;
+    let closed = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = closed.local_addr().unwrap();
+    drop(closed);
+    let dir = temp("unstored-fail");
+    let cfg = config(&dir, addr, TOKEN);
+    let mut agent = Agent::new(&cfg).unwrap();
+    let outbox = dir.join("state/outbox");
+    std::fs::set_permissions(&outbox, std::fs::Permissions::from_mode(0o500)).unwrap();
+    agent.pass().await;
+    assert!(agent.last_read.is_none(), "not delivered, so logs are read again next pass");
     std::fs::set_permissions(&outbox, std::fs::Permissions::from_mode(0o700)).unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
 }

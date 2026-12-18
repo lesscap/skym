@@ -48,15 +48,21 @@ async fn serve(path: &std::path::Path) -> anyhow::Result<()> {
     let listen = cfg.listen;
     let state = AppState::new(store, cfg, jiff::Timestamp::now());
     tasks::spawn(state.store.clone(), state.cfg.clone(), state.started);
+    let term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     let listener = tokio::net::TcpListener::bind(listen).await?;
     tracing::info!("listening on {listen}");
     axum::serve(
         listener,
         router(state).into_make_service_with_connect_info::<std::net::SocketAddr>(),
     )
-    .with_graceful_shutdown(async {
-        let _ = tokio::signal::ctrl_c().await;
-    })
+    .with_graceful_shutdown(shutdown(term))
     .await?;
     Ok(())
+}
+
+async fn shutdown(mut term: tokio::signal::unix::Signal) {
+    tokio::select! {
+        _ = tokio::signal::ctrl_c() => {}
+        _ = term.recv() => {}
+    }
 }
