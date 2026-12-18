@@ -344,6 +344,8 @@ async fn ping_output_is_redacted_before_storage() {
     let job = &listed["jobs"][0];
     let output = job["last_output"].as_str().unwrap();
     let detail = job["incidents"][0]["detail"].as_str().unwrap();
+    let (_, alerts) = call(&app, "GET", "/api/alerts", Some(READER_TOKEN), None).await;
+    let alert_detail = alerts["alerts"][0]["detail"].as_str().unwrap();
     for leaked in [
         "super-secret-jwt-token",
         "hunter2",
@@ -353,9 +355,11 @@ async fn ping_output_is_redacted_before_storage() {
     ] {
         assert!(!output.contains(leaked), "last_output leaked {leaked}: {output}");
         assert!(!detail.contains(leaked), "incident detail leaked {leaked}: {detail}");
+        assert!(!alert_detail.contains(leaked), "alert detail leaked {leaked}: {alert_detail}");
     }
     assert!(output.contains("Bearer [REDACTED]"), "{output}");
     assert!(output.contains("://[REDACTED]@"), "{output}");
+    assert!(alert_detail.contains("Bearer [REDACTED]"), "{alert_detail}");
 }
 
 #[test]
