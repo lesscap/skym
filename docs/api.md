@@ -47,7 +47,7 @@ token_sha256 = "…"
 | `GET /api/incidents` | Incident history | Incidents |
 | `GET /api/exceptions` | Exception groups, including business failures | Exception groups |
 | `GET /api/jobs` | Are periodic jobs reporting on time and passing? | Every configured periodic job: schedule, last ok/fail, exit code, error, output snippet, next due time, incidents |
-| `POST /api/ping/{job}` | Report a periodic job run (pinger token) | `{"status": "ok"}` or `{"status": "failed", "error": "…"}`; takes `?exit_code=N` (default `0`) and up to 16 KiB body (JSON for `json_*` checks or plain-text summary). `POST /api/ping/{job}/fail` forces failure |
+| `POST /api/ping/{job}` | Report a periodic job run (pinger token) | `{"status": "ok"}` or `{"status": "failed", "error": "…"}`; takes `?exit_code=N` (default `0`) and up to 16 KiB body (JSON for `json_*` checks or plain-text summary; stored output is redacted and clipped to 2 KiB). `POST /api/ping/{job}/fail` forces failure |
 | `GET /healthz` | Is the server up? | `ok`, no authentication |
 
 `{project}` is `-` for containers outside compose. Compose project names cannot be `-`, so there is no collision.

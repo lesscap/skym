@@ -320,3 +320,97 @@ json_max = {{ "/errors" = 0 }}
         assert!(parse(&case).is_err(), "expected config error for:\n{case}");
     }
 }
+
+#[tokio::test]
+async fn ping_output_is_redacted_before_storage() {
+    let (app, _) = server(vec![backup_job()]);
+    let secret_body = concat!(
+        "auth failed: Bearer super-secret-jwt-token\n",
+        "dsn=postgres://admin:hunter2@db.internal/app api_key=sk_live_99999\n",
+        "jwt=eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjMifQ.signature_part\n",
+        "-----BEGIN PRIVATE KEY-----\nMIIEvAIBADANBgkqhkiG9w0BAQEF\n-----END PRIVATE KEY-----\n",
+    );
+    let (code, res) = call(
+        &app,
+        "POST",
+        "/api/ping/chat-backup/fail",
+        Some(SCOPED_PING_TOKEN),
+        Some(secret_body.as_bytes().to_vec()),
+    )
+    .await;
+    assert_eq!((code, res["status"].as_str()), (StatusCode::OK, Some("failed")));
+
+    let (_, listed) = call(&app, "GET", "/api/jobs", Some(READER_TOKEN), None).await;
+    let job = &listed["jobs"][0];
+    let output = job["last_output"].as_str().unwrap();
+    let detail = job["incidents"][0]["detail"].as_str().unwrap();
+    for leaked in [
+        "super-secret-jwt-token",
+        "hunter2",
+        "sk_live_99999",
+        "signature_part",
+        "MIIEvAIBADANBgkqhkiG9w0BAQEF",
+    ] {
+        assert!(!output.contains(leaked), "last_output leaked {leaked}: {output}");
+        assert!(!detail.contains(leaked), "incident detail leaked {leaked}: {detail}");
+    }
+    assert!(output.contains("Bearer [REDACTED]"), "{output}");
+    assert!(output.contains("://[REDACTED]@"), "{output}");
+}
+
+#[test]
+fn server_restart_preserves_first_seen_and_overdue_timer() {
+    let dir = std::env::temp_dir().join(format!(
+        "skym-jobs-restart-{}-{}",
+        std::process::id(),
+        Timestamp::now().as_nanosecond()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let db_path = dir.join("skym.db");
+    let cfg = vec![backup_job()];
+    let t0: Timestamp = "2026-12-18T00:00:00Z".parse().unwrap();
+    let hrs = SignedDuration::from_hours;
+    let mins = SignedDuration::from_mins;
+
+    // First server lifetime: seeds first_seen = t0.
+    {
+        let mut c = db::open(&db_path).unwrap();
+        jobs_once(&mut c, &cfg, t0).unwrap();
+        assert_eq!(
+            skym_server::store::jobs::get(&c, "chat-backup").unwrap().unwrap().first_seen,
+            t0
+        );
+    }
+
+    // Simulated server restart 12 hours later: first_seen must NOT be rewritten to t0 + 12h.
+    {
+        let mut c = db::open(&db_path).unwrap();
+        jobs_once(&mut c, &cfg, t0 + hrs(12)).unwrap();
+        let row = skym_server::store::jobs::get(&c, "chat-backup").unwrap().unwrap();
+        assert_eq!(row.first_seen, t0, "restart must keep original first_seen");
+        assert!(skym_server::store::incidents::active_jobs(&c).unwrap().is_empty());
+
+        // 24h + 16m from original t0 (only 12h16m after restart): still goes overdue on original timer.
+        jobs_once(&mut c, &cfg, t0 + hrs(24) + mins(16)).unwrap();
+        let active = skym_server::store::incidents::active_jobs(&c).unwrap();
+        assert_eq!(active.len(), 1);
+        assert_eq!(active[0].code, skym_core::rules::IncidentCode::JobMissed);
+
+        // Succeed at t0 + 25h, then restart again: last_ok_at and first_seen both survive.
+        let t_ok = t0 + hrs(25);
+        assert!(job_ping(&mut c, &cfg[0], 0, false, b"ok", t_ok).unwrap().ok);
+    }
+
+    {
+        let mut c = db::open(&db_path).unwrap();
+        let t_ok = t0 + hrs(25);
+        jobs_once(&mut c, &cfg, t_ok + hrs(12)).unwrap();
+        let row = skym_server::store::jobs::get(&c, "chat-backup").unwrap().unwrap();
+        assert_eq!((row.first_seen, row.last_ok_at), (t0, Some(t_ok)));
+        assert!(skym_server::store::incidents::active_jobs(&c).unwrap().is_empty());
+        jobs_once(&mut c, &cfg, t_ok + hrs(24) + mins(16)).unwrap();
+        assert_eq!(skym_server::store::incidents::active_jobs(&c).unwrap().len(), 1);
+    }
+
+    std::fs::remove_dir_all(&dir).unwrap();
+}

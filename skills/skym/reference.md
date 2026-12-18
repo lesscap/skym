@@ -66,7 +66,7 @@ Read this when [SKILL.md](SKILL.md) is not enough: which parameters an endpoint 
 | `CERT_EXPIRING` | the served certificate expires within 30 days | critical within 7 days | `cert_expires_at` |
 | `APP_MISSING` | a configured application has no container on its host | critical in `prod`, else warn | removed on purpose, or a failed deploy |
 | `APP_EXCEPTIONS` | in 15 min: ≥ 5 failed for good, ≥ 50 retries, or ≥ 10 `_stderr` lines | critical at ≥ 20 failed for good | `/api/exceptions` for the groups and a sample |
-| `JOB_MISSED` | no successful push heartbeat within `every + grace` | configured (default critical) | `/api/jobs` for `last_ok_at`, `last_error`, `last_output` |
-| `JOB_FAILED` | `/fail`, non-zero `exit_code`, or failing `json_*` assertion | configured (default critical) | `/api/jobs` for `last_error` and `last_output` |
+| `JOB_MISSED` | no successful push heartbeat within `every + grace` | configured (default critical; `warn` does not alert via `/api/alerts`) | `/api/jobs` for `last_ok_at`, `last_error`, `last_output` |
+| `JOB_FAILED` | `/fail`, non-zero `exit_code`, or failing `json_*` assertion | configured (default critical; `warn` does not alert via `/api/alerts`) | `/api/jobs` for `last_error` and `last_output` |
 
 An incident resolves after its condition clears (most need 2 good reports); one that recurs within 30 minutes reopens with the same `opened_at`. Muted incidents (server configuration, with a `reason` and maybe an `until`) never count towards a status and leave the overview; `/api/incidents?include_muted=true` lists them.

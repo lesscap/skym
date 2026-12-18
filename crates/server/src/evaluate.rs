@@ -182,12 +182,14 @@ fn clip_output(body: &[u8]) -> Option<String> {
     if trimmed.is_empty() {
         return None;
     }
-    if trimmed.len() <= MAX_JOB_OUTPUT_BYTES {
-        return Some(trimmed.to_string());
+    // Redact before truncating so a secret straddling the cut is never left exposed.
+    let redacted = skym_core::redact::redact(trimmed);
+    if redacted.len() <= MAX_JOB_OUTPUT_BYTES {
+        return Some(redacted);
     }
     let mut end = MAX_JOB_OUTPUT_BYTES;
-    while end > 0 && !trimmed.is_char_boundary(end) {
+    while end > 0 && !redacted.is_char_boundary(end) {
         end -= 1;
     }
-    Some(trimmed[..end].to_string())
+    Some(redacted[..end].to_string())
 }
