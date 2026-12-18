@@ -151,20 +151,9 @@ pub struct LogEntry {
     pub detail: String,
 }
 
-/// Incident changes for a host (and optionally one subject), newest first.
+/// Incident changes for a host (and optionally one subject), newest first. Includes
+/// `endpoints` whose application runs on `host` when `subject` is `None`.
 pub fn changes(
-    c: &Connection,
-    host: &str,
-    subject: Option<&Subject>,
-    since: Timestamp,
-    limit: usize,
-) -> rusqlite::Result<Vec<LogEntry>> {
-    changes_with_endpoints(c, host, subject, &[], since, limit)
-}
-
-/// Incident changes for a host, including endpoint incidents whose application runs on `host`
-/// when `subject` is `None`.
-pub fn changes_with_endpoints(
     c: &Connection,
     host: &str,
     subject: Option<&Subject>,

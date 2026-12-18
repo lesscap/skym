@@ -202,7 +202,7 @@ fn maintenance_archives_gone_workloads_and_applies_retention() {
         open_codes(&c).iter().all(|(s, _)| !s.starts_with("workload:")),
         "their incidents closed"
     );
-    let closed = incidents::changes(&c, "x", None, Timestamp::UNIX_EPOCH, 10).unwrap();
+    let closed = incidents::changes(&c, "x", None, &[], Timestamp::UNIX_EPOCH, 10).unwrap();
     assert_eq!(closed[0].change, Change::Resolved, "and the timeline says so");
     assert!(
         hosts::disk_samples(&c, "x", "/", Timestamp::UNIX_EPOCH).unwrap().is_empty(),
@@ -258,7 +258,7 @@ fn a_recurrence_within_half_an_hour_reopens_the_same_incident() {
         incidents::listed(&c, false, None, None, Timestamp::UNIX_EPOCH, 10).unwrap().is_empty(),
         "no second row"
     );
-    let changes: Vec<Change> = incidents::changes(&c, "x", None, Timestamp::UNIX_EPOCH, 10)
+    let changes: Vec<Change> = incidents::changes(&c, "x", None, &[], Timestamp::UNIX_EPOCH, 10)
         .unwrap()
         .into_iter()
         .map(|l| l.change)
@@ -278,7 +278,7 @@ fn a_server_restart_neither_confirms_nor_clears_a_lost_heartbeat() {
     };
     assert_eq!(after(&mut c, restarted + mins(1)), 1, "still open during the grace period");
     assert_eq!(after(&mut c, restarted + mins(4)), 1, "and after it");
-    let log = incidents::changes(&c, "x", None, Timestamp::UNIX_EPOCH, 10).unwrap();
+    let log = incidents::changes(&c, "x", None, &[], Timestamp::UNIX_EPOCH, 10).unwrap();
     assert_eq!(log.len(), 1, "no false resolve and reopen");
 }
 
