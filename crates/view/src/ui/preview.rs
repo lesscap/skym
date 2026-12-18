@@ -161,10 +161,13 @@ pub fn problem(app: &App, r: &Row, now: Timestamp, theme: Theme) -> Vec<Line<'st
     lines.push(Line::from(vec![label("since", theme), Span::raw(format!("{opened}{watched}"))]));
     match r.app().and_then(|k| app.app_summary(k)) {
         Some(a) => lines.push(Line::from(vec![label("app", theme), Span::raw(app_line(a))])),
-        None if r.app().is_none() => lines.push(Line::from(vec![
-            label("app", theme),
-            Span::styled("— (the host's own)", theme.dim()),
-        ])),
+        None if r.app().is_none() => {
+            let kind = match &i.subject {
+                skym_core::subject::Subject::Job(_) => "— (periodic job)",
+                _ => "— (the host's own)",
+            };
+            lines.push(Line::from(vec![label("app", theme), Span::styled(kind, theme.dim())]));
+        }
         None => {}
     }
     if let Some(w) = &i.workload {

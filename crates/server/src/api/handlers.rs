@@ -250,6 +250,13 @@ pub async fn timeline(
             .iter()
             .filter(|e| e.app.host == host)
             .map(|e| Subject::Endpoint(e.url.clone()).to_string())
+            .chain(
+                s.cfg
+                    .jobs
+                    .iter()
+                    .filter(|j| j.app.as_ref().is_some_and(|a| a.host == host))
+                    .map(|j| Subject::Job(j.id.clone()).to_string()),
+            )
             .collect(),
         Some(_) => Vec::new(),
     };

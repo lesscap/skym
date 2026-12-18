@@ -360,6 +360,35 @@ async fn ping_output_is_redacted_before_storage() {
     assert!(output.contains("Bearer [REDACTED]"), "{output}");
     assert!(output.contains("://[REDACTED]@"), "{output}");
     assert!(alert_detail.contains("Bearer [REDACTED]"), "{alert_detail}");
+
+    // json_equals mismatch with a long secret-bearing string is also redacted and clipped.
+    let (app, _) = server(vec![dedao_job()]);
+    let long_secret = format!("err Bearer topsecret-xyz {}", "a".repeat(200));
+    let body = serde_json::json!({ "ok": long_secret, "total": 310, "errors": 0 }).to_string();
+    let (code, res) = call(
+        &app,
+        "POST",
+        "/api/ping/dedao-daily",
+        Some(SHARED_PING_TOKEN),
+        Some(body.into_bytes()),
+    )
+    .await;
+    assert_eq!((code, res["status"].as_str()), (StatusCode::OK, Some("failed")));
+    let err = res["error"].as_str().unwrap();
+    assert!(!err.contains("topsecret-xyz"), "json_equals error leaked secret: {err}");
+    assert!(err.contains("Bearer [REDACTED]"), "{err}");
+    assert!(err.len() < 160, "json_equals error should be clipped: {err}");
+
+    let (_, alerts) = call(&app, "GET", "/api/alerts", Some(READER_TOKEN), None).await;
+    let detail = alerts["alerts"][0]["detail"].as_str().unwrap();
+    assert!(!detail.contains("topsecret-xyz"), "alert detail leaked secret: {detail}");
+
+    let (_, tl) =
+        call(&app, "GET", "/api/timeline?host=x&since=6h", Some(READER_TOKEN), None).await;
+    assert!(
+        tl["entries"].as_array().unwrap().iter().any(|e| e["subject"] == "job:dedao-daily"),
+        "app-linked job incidents appear on their host's timeline"
+    );
 }
 
 #[test]

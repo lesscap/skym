@@ -277,7 +277,7 @@ fn validate(cfg: &ServerConfig) -> anyhow::Result<()> {
             bail!("token_sha256 must be 64 lowercase hex characters");
         }
         if !seen.insert(hash) {
-            bail!("a token hash is used twice; every host and reader needs its own token");
+            bail!("a token hash is used twice; every host, reader and pinger needs its own token");
         }
     }
     if let Some(m) = cfg.mute.iter().find(|m| m.code == IncidentCode::Unknown) {

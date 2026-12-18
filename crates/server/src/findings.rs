@@ -181,10 +181,16 @@ pub fn job_check(cfg: &JobConfig, body: &[u8]) -> Option<String> {
         match json.pointer(pointer) {
             None => return Some(format!("{pointer} is missing")),
             Some(got) if got != want => {
-                return Some(if got.is_object() || got.is_array() {
-                    format!("{pointer} is not the expected value")
-                } else {
-                    format!("{pointer} = {got}, expected {want}")
+                return Some(match got {
+                    Value::Object(_) | Value::Array(_) => {
+                        format!("{pointer} is not the expected value")
+                    }
+                    Value::String(s) => {
+                        let clean = skym_core::redact::redact(s);
+                        let clipped = clip_chars(&clean, 80);
+                        format!("{pointer} = {clipped:?}, expected {want}")
+                    }
+                    scalar => format!("{pointer} = {scalar}, expected {want}"),
                 });
             }
             Some(_) => {}
@@ -264,10 +270,14 @@ pub fn job_failed_detail(
 
 fn first_line(text: &str) -> Option<String> {
     let line = text.lines().map(str::trim).find(|l| !l.is_empty())?;
-    Some(match line.char_indices().nth(160) {
-        Some((end, _)) => format!("{}…", &line[..end]),
-        None => line.to_string(),
-    })
+    Some(clip_chars(line, 160))
+}
+
+fn clip_chars(text: &str, max: usize) -> String {
+    match text.char_indices().nth(max) {
+        Some((end, _)) => format!("{}…", &text[..end]),
+        None => text.to_string(),
+    }
 }
 
 /// One finding per `(subject, code)`: the highest severity, details joined.
