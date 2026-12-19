@@ -54,7 +54,10 @@ impl App {
             Some(key) => {
                 self.app_summary(key).map_or_else(|| key.label().to_string(), |a| a.name.clone())
             }
-            None => format!("host {}", r.host),
+            None => match &r.incident.subject {
+                skym_core::subject::Subject::Job(_) => "job".into(),
+                _ => format!("host {}", r.host),
+            },
         }
     }
 

@@ -16,25 +16,6 @@ static NORMALIZE: LazyLock<[(Regex, &str); 4]> = LazyLock::new(|| {
     ]
 });
 
-static REDACT: LazyLock<[(Regex, &str); 6]> = LazyLock::new(|| {
-    [
-        (
-            re(r"(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----"),
-            "[REDACTED]",
-        ),
-        (re(r"\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+"), "[REDACTED]"),
-        (re(r"(?i)\bbearer\s+\S+"), "Bearer [REDACTED]"),
-        (re(r"(?i)\bauthorization\s*[:=]\s*basic\s+\S+"), "Authorization: Basic [REDACTED]"),
-        (re(r"://[^/\s:@]+:[^/\s@]+@"), "://[REDACTED]@"),
-        (
-            re(
-                r#"(?i)\b([A-Za-z0-9_]*?(?:password|passwd|pwd|secret(?:[_-]?key)?|token|api[_-]?key|access[_-]?key))(["']?\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s"'&,;]+)"#,
-            ),
-            "$1$2[REDACTED]",
-        ),
-    ]
-});
-
 /// `Error`, `ValueError:`, `panic`, `Traceback`... but not `0 errors`.
 static ERRORISH: LazyLock<Regex> =
     LazyLock::new(|| re(r"(?i)(error|exception|panic|panicked|fatal|traceback|unhandled)\b"));
@@ -64,9 +45,7 @@ pub fn fingerprint(line: &str) -> String {
     Sha256::digest(normalized)[..4].iter().map(|b| format!("{b:02x}")).collect()
 }
 
-pub fn redact(s: &str) -> String {
-    REDACT.iter().fold(s.to_string(), |s, (r, with)| r.replace_all(&s, *with).into_owned())
-}
+pub use skym_core::redact::redact;
 
 /// At most `max` characters.
 pub fn truncate(s: String, max: usize) -> String {

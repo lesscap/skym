@@ -147,7 +147,7 @@ impl JsonSchema for AppKey {
 
 /// What an incident or event is about. Serialized as one canonical string:
 /// `host:<h>`, `workload:<h>/<project>/<service>`, `mount:<h>:<path>`, `endpoint:<url>`,
-/// `app:<app key>`.
+/// `app:<app key>`, `job:<id>`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Subject {
     Host(HostId),
@@ -158,6 +158,7 @@ pub enum Subject {
     },
     Endpoint(String),
     App(AppKey),
+    Job(String),
     /// A kind a newer server added, kept verbatim. Only JSON reads produce it: parsing a
     /// string (configuration, storage) rejects what it does not know.
     Unknown(String),
@@ -175,13 +176,13 @@ impl fmt::Display for SubjectError {
 impl std::error::Error for SubjectError {}
 
 impl Subject {
-    /// The host the subject belongs to; endpoints belong to none.
+    /// The host the subject belongs to; endpoints and jobs belong to none.
     pub fn host(&self) -> Option<&HostId> {
         match self {
             Subject::Host(h) | Subject::Mount { host: h, .. } => Some(h),
             Subject::Workload(k) => Some(&k.host),
             Subject::App(a) => Some(&a.host),
-            Subject::Endpoint(_) | Subject::Unknown(_) => None,
+            Subject::Endpoint(_) | Subject::Job(_) | Subject::Unknown(_) => None,
         }
     }
 }
@@ -194,6 +195,7 @@ impl fmt::Display for Subject {
             Subject::Mount { host, path } => write!(f, "mount:{host}:{path}"),
             Subject::Endpoint(url) => write!(f, "endpoint:{url}"),
             Subject::App(a) => write!(f, "app:{a}"),
+            Subject::Job(id) => write!(f, "job:{id}"),
             Subject::Unknown(s) => f.write_str(s),
         }
     }
@@ -214,10 +216,16 @@ impl FromStr for Subject {
             }),
             "endpoint" => (!rest.is_empty()).then(|| Subject::Endpoint(rest.to_string())),
             "app" => rest.parse().ok().map(Subject::App),
+            "job" => valid_job_id(rest).then(|| Subject::Job(rest.to_string())),
             _ => None,
         };
         parsed.ok_or_else(err)
     }
+}
+
+pub fn valid_job_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.bytes().all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'.' | b'_' | b'-'))
 }
 
 fn valid_host(h: &str) -> bool {
@@ -241,7 +249,7 @@ impl Serialize for Subject {
     }
 }
 
-const KINDS: [&str; 5] = ["host", "workload", "mount", "endpoint", "app"];
+const KINDS: [&str; 6] = ["host", "workload", "mount", "endpoint", "app", "job"];
 
 impl<'de> Deserialize<'de> for Subject {
     /// A malformed subject of a known kind is an error; one of an unknown kind is kept.
@@ -262,7 +270,7 @@ impl JsonSchema for Subject {
     fn json_schema(_: &mut SchemaGenerator) -> Schema {
         json_schema!({
             "type": "string",
-            "description": "host:<h> | workload:<h>/<project>/<service> | mount:<h>:<path> | endpoint:<url> | app:<h>/<project>[/<service>]; consumers keep other kinds a newer server adds"
+            "description": "host:<h> | workload:<h>/<project>/<service> | mount:<h>:<path> | endpoint:<url> | app:<h>/<project>[/<service>] | job:<id>; consumers keep other kinds a newer server adds"
         })
     }
 }

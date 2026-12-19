@@ -1,9 +1,10 @@
 //! Stored rows → the JSON views of the query API. Pure.
 
-use crate::config::{Endpoint, Mute, ServerConfig};
+use crate::config::{Endpoint, JobConfig, Mute, ServerConfig};
 use crate::lifecycle::{Change, Incident, State};
 use crate::store::hosts::{HostRow, WorkloadRow};
 use crate::store::incidents::LogEntry;
+use crate::store::jobs::JobRow;
 use crate::store::probes::ProbeRow;
 use jiff::{SignedDuration, Timestamp};
 use skym_core::model::{Event, ExceptionGroup, RunState};
@@ -11,8 +12,9 @@ use skym_core::rules::{IncidentCode, Severity};
 use skym_core::subject::{AppKey, HostId, Subject, WorkloadKey, encode};
 use skym_core::time::format_duration;
 use skym_core::view::{
-    AppSummary, DiskUse, EndpointOverview, HostOverview, HostView, IncidentView, Overview, Status,
-    Timeline, TimelineEntry, TimelineKind, WorkloadSummary, WorkloadView, rollup, workload_summary,
+    AppSummary, DiskUse, EndpointOverview, HostOverview, HostView, IncidentView, JobList,
+    JobOverview, Overview, Status, Timeline, TimelineEntry, TimelineKind, WorkloadSummary,
+    WorkloadView, rollup, workload_summary,
 };
 use std::collections::BTreeMap;
 
@@ -23,9 +25,12 @@ pub struct Context<'a> {
     pub stopped: &'a BTreeMap<WorkloadKey, Timestamp>,
     /// Which application each probed URL belongs to.
     pub probed: &'a [Endpoint],
-    /// When skym first heard from each host, and first probed each URL.
+    /// Configured periodic jobs (for optional app attribution).
+    pub jobs: &'a [JobConfig],
+    /// When skym first heard from each host, probed each URL, and watched each job.
     pub hosts_seen: &'a BTreeMap<HostId, Timestamp>,
     pub urls_seen: &'a BTreeMap<String, Timestamp>,
+    pub jobs_seen: &'a BTreeMap<String, Timestamp>,
     pub now: Timestamp,
 }
 
@@ -34,7 +39,7 @@ pub fn incident_view(i: &Incident, cx: &Context) -> IncidentView {
     let mute = cx.mutes.iter().find(|m| {
         m.subject == i.subject && m.code == i.code && m.until.is_none_or(|until| now < until)
     });
-    let app = app_of(&i.subject, cx.probed);
+    let app = app_of(&i.subject, cx.probed, cx.jobs);
     let mut links = links(&i.subject);
     if let Some(a) = &app {
         links.insert("app".to_string(), a.path());
@@ -63,6 +68,7 @@ pub fn incident_view(i: &Incident, cx: &Context) -> IncidentView {
         links,
         observed_since: match &i.subject {
             Subject::Endpoint(url) => cx.urls_seen.get(url).copied(),
+            Subject::Job(id) => cx.jobs_seen.get(id).copied(),
             s => s.host().and_then(|h| cx.hosts_seen.get(h)).copied(),
         },
         app,
@@ -70,12 +76,13 @@ pub fn incident_view(i: &Incident, cx: &Context) -> IncidentView {
     }
 }
 
-/// The application an incident belongs to; `None` for a host's own problems.
-pub fn app_of(subject: &Subject, probed: &[Endpoint]) -> Option<AppKey> {
+/// The application an incident belongs to; `None` for a host's own problems or standalone jobs.
+pub fn app_of(subject: &Subject, probed: &[Endpoint], jobs: &[JobConfig]) -> Option<AppKey> {
     match subject {
         Subject::Workload(k) => Some(AppKey::of(k)),
         Subject::App(a) => Some(a.clone()),
         Subject::Endpoint(url) => probed.iter().find(|e| e.url == *url).map(|e| e.app.clone()),
+        Subject::Job(id) => jobs.iter().find(|j| j.id == *id).and_then(|j| j.app.clone()),
         Subject::Host(_) | Subject::Mount { .. } | Subject::Unknown(_) => None,
     }
 }
@@ -147,6 +154,7 @@ pub fn links(subject: &Subject) -> BTreeMap<String, String> {
             ("app".to_string(), a.path()),
             ("host".to_string(), format!("/api/hosts/{}", encode(&a.host))),
         ]),
+        Subject::Job(_) => BTreeMap::from([("job".to_string(), "/api/jobs".to_string())]),
         Subject::Endpoint(_) | Subject::Unknown(_) => BTreeMap::new(),
     }
 }
@@ -345,6 +353,50 @@ pub fn endpoint(
         incidents: mine,
         app: Some(e.app.clone()),
     }
+}
+
+/// Every configured periodic job, most urgent first.
+pub fn jobs(
+    configured: &[JobConfig],
+    rows: &BTreeMap<String, JobRow>,
+    open: &[IncidentView],
+) -> JobList {
+    let mut list: Vec<JobOverview> = configured
+        .iter()
+        .map(|j| {
+            let subject = Subject::Job(j.id.clone());
+            let mine: Vec<IncidentView> =
+                open.iter().filter(|i| i.subject == subject && !i.muted).cloned().collect();
+            let row = rows.get(&j.id);
+            let known = row.is_some_and(|r| r.last_ok_at.is_some() || r.last_fail_at.is_some())
+                || !mine.is_empty();
+            let next_due_at = row.map(|r| r.last_ok_at.unwrap_or(r.first_seen) + j.every + j.grace);
+            let schedule = if j.grace.is_zero() {
+                format_duration(j.every)
+            } else {
+                format!("{} (+{})", format_duration(j.every), format_duration(j.grace))
+            };
+            JobOverview {
+                id: j.id.clone(),
+                name: j.display_name().to_string(),
+                note: j.note.clone(),
+                app: j.app.clone(),
+                tags: j.tags.clone(),
+                schedule,
+                status: status(&mine, known),
+                observed_since: row.map(|r| r.first_seen),
+                last_ok_at: row.and_then(|r| r.last_ok_at),
+                last_fail_at: row.and_then(|r| r.last_fail_at),
+                last_exit_code: row.and_then(|r| r.last_exit_code),
+                last_error: row.and_then(|r| r.last_error.clone()),
+                last_output: row.and_then(|r| r.last_output.clone()),
+                next_due_at,
+                incidents: mine,
+            }
+        })
+        .collect();
+    list.sort_by(|a, b| b.status.cmp(&a.status).then_with(|| a.id.cmp(&b.id)));
+    JobList { jobs: list }
 }
 
 /// At most `limit` items, and whether any were cut.

@@ -56,6 +56,11 @@ pub fn active_endpoints(c: &Connection) -> rusqlite::Result<Vec<Incident>> {
     query(c, "host IS NULL AND subject LIKE 'endpoint:%' AND state <> 'resolved'", [])
 }
 
+/// Pending and open incidents of periodic jobs, which belong to no host.
+pub fn active_jobs(c: &Connection) -> rusqlite::Result<Vec<Incident>> {
+    query(c, "host IS NULL AND subject LIKE 'job:%' AND state <> 'resolved'", [])
+}
+
 pub fn latest_resolved(
     c: &Connection,
     subject: &Subject,

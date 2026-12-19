@@ -5,8 +5,8 @@ use jiff::{SignedDuration, Timestamp};
 use reqwest::header::{HeaderName, HeaderValue};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
-use skym_core::rules::IncidentCode;
-use skym_core::subject::{AppKey, EXTERNAL, HostId, Subject};
+use skym_core::rules::{IncidentCode, Severity};
+use skym_core::subject::{AppKey, EXTERNAL, HostId, Subject, valid_job_id};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::net::SocketAddr;
@@ -21,10 +21,12 @@ pub struct ServerConfig {
     pub report_interval: SignedDuration,
     pub hosts: Vec<HostEntry>,
     pub readers: Vec<Reader>,
+    pub pingers: Vec<Pinger>,
     pub mute: Vec<Mute>,
     /// No longer accepted (URLs belong to applications); read only to say so.
     pub endpoints: Vec<toml::Table>,
     pub apps: Vec<AppConfig>,
+    pub jobs: Vec<JobConfig>,
 }
 
 impl Default for ServerConfig {
@@ -35,9 +37,11 @@ impl Default for ServerConfig {
             report_interval: SignedDuration::from_secs(60),
             hosts: Vec::new(),
             readers: Vec::new(),
+            pingers: Vec::new(),
             mute: Vec::new(),
             endpoints: Vec::new(),
             apps: Vec::new(),
+            jobs: Vec::new(),
         }
     }
 }
@@ -55,6 +59,66 @@ pub struct HostEntry {
 pub struct Reader {
     pub name: String,
     pub token_sha256: String,
+}
+
+/// A token allowed to call `POST /api/ping/{job}` (and nothing else).
+#[derive(Deserialize, Debug, Clone)]
+pub struct Pinger {
+    pub name: String,
+    pub token_sha256: String,
+    /// Job ids this pinger may report to; `["*"]` (the default) allows every configured job.
+    #[serde(default = "all_jobs")]
+    pub jobs: Vec<String>,
+}
+
+impl Pinger {
+    pub fn allows(&self, job: &str) -> bool {
+        self.jobs.iter().any(|j| j == "*" || j == job)
+    }
+}
+
+fn all_jobs() -> Vec<String> {
+    vec!["*".into()]
+}
+
+/// A periodic job watched by push heartbeats (`POST /api/ping/{id}`).
+#[derive(Deserialize, Debug, Clone)]
+pub struct JobConfig {
+    pub id: String,
+    pub name: Option<String>,
+    pub note: Option<String>,
+    pub app: Option<AppKey>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    pub every: SignedDuration,
+    #[serde(default = "default_job_grace")]
+    pub grace: SignedDuration,
+    #[serde(default = "default_job_severity")]
+    pub severity: Severity,
+    #[serde(default)]
+    pub json_equals: BTreeMap<String, serde_json::Value>,
+    #[serde(default)]
+    pub json_min: BTreeMap<String, f64>,
+    #[serde(default)]
+    pub json_max: BTreeMap<String, f64>,
+}
+
+impl JobConfig {
+    pub fn display_name(&self) -> &str {
+        self.name.as_deref().unwrap_or(&self.id)
+    }
+
+    pub fn has_assertions(&self) -> bool {
+        !self.json_equals.is_empty() || !self.json_min.is_empty() || !self.json_max.is_empty()
+    }
+}
+
+fn default_job_grace() -> SignedDuration {
+    SignedDuration::from_mins(15)
+}
+
+fn default_job_severity() -> Severity {
+    Severity::Critical
 }
 
 #[derive(Deserialize, Debug, Clone)]
@@ -205,14 +269,15 @@ fn validate(cfg: &ServerConfig) -> anyhow::Result<()> {
         .hosts
         .iter()
         .map(|h| &h.token_sha256)
-        .chain(cfg.readers.iter().map(|r| &r.token_sha256));
+        .chain(cfg.readers.iter().map(|r| &r.token_sha256))
+        .chain(cfg.pingers.iter().map(|p| &p.token_sha256));
     let mut seen = BTreeSet::new();
     for hash in hashes {
         if hash.len() != 64 || !hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
             bail!("token_sha256 must be 64 lowercase hex characters");
         }
         if !seen.insert(hash) {
-            bail!("a token hash is used twice; every host and reader needs its own token");
+            bail!("a token hash is used twice; every host, reader and pinger needs its own token");
         }
     }
     if let Some(m) = cfg.mute.iter().find(|m| m.code == IncidentCode::Unknown) {
@@ -230,6 +295,7 @@ fn validate(cfg: &ServerConfig) -> anyhow::Result<()> {
     }
     let tagged = cfg.hosts.iter().map(|h| (format!("host {}", h.id), &h.tags));
     let tagged = tagged.chain(cfg.apps.iter().map(|a| (format!("app {}", a.id), &a.tags)));
+    let tagged = tagged.chain(cfg.jobs.iter().map(|j| (format!("job {}", j.id), &j.tags)));
     for (owner, tags) in tagged {
         let bad = |t: &&String| {
             t.is_empty()
@@ -237,6 +303,26 @@ fn validate(cfg: &ServerConfig) -> anyhow::Result<()> {
         };
         if let Some(t) = tags.iter().find(bad) {
             bail!("{owner}: tag {t:?} must be lowercase letters, digits, '.', '_' or '-'");
+        }
+    }
+    let mut job_ids = BTreeSet::new();
+    for j in &cfg.jobs {
+        validate_job(j, cfg)?;
+        if !job_ids.insert(j.id.as_str()) {
+            bail!("job {:?} is listed twice", j.id);
+        }
+    }
+    for p in &cfg.pingers {
+        if p.name.is_empty() {
+            bail!("pinger name must not be empty");
+        }
+        if p.jobs.is_empty() {
+            bail!("pinger {:?} must allow at least one job (or \"*\")", p.name);
+        }
+        for target in &p.jobs {
+            if target != "*" && !job_ids.contains(target.as_str()) {
+                bail!("pinger {:?} names unknown job {:?}", p.name, target);
+            }
         }
     }
     if let Some(m) = cfg.mute.iter().find(|m| matches!(m.subject, Subject::Unknown(_))) {
@@ -281,6 +367,57 @@ fn validate_endpoint(e: &Endpoint) -> anyhow::Result<reqwest::Url> {
         })?;
     }
     Ok(url)
+}
+
+fn validate_job(j: &JobConfig, cfg: &ServerConfig) -> anyhow::Result<()> {
+    if !valid_job_id(&j.id) {
+        bail!("job id {:?} must be lowercase letters, digits, '.', '_' or '-'", j.id);
+    }
+    if !j.every.is_positive() {
+        bail!("job {}: every must be positive", j.id);
+    }
+    if j.grace.is_negative() {
+        bail!("job {}: grace must not be negative", j.id);
+    }
+    if !matches!(j.severity, Severity::Warn | Severity::Critical) {
+        bail!("job {}: severity must be warn or critical", j.id);
+    }
+    if let Some(app) = &j.app {
+        let known = if app.is_external() {
+            cfg.apps.iter().any(|a| a.id == *app)
+        } else {
+            cfg.hosts.iter().any(|h| h.id == app.host)
+        };
+        if !known {
+            bail!("job {}: app {} is on an unknown host or unconfigured external app", j.id, app);
+        }
+    }
+    for (pointer, value) in &j.json_equals {
+        if !pointer.starts_with('/') {
+            bail!("job {}: json_equals key {pointer:?} is not a JSON Pointer", j.id);
+        }
+        if value.is_array() || value.is_object() {
+            bail!("job {}: json_equals {pointer} must be a string, number or boolean", j.id);
+        }
+    }
+    for (kind, map) in [("json_min", &j.json_min), ("json_max", &j.json_max)] {
+        for (pointer, value) in map {
+            if !pointer.starts_with('/') {
+                bail!("job {}: {kind} key {pointer:?} is not a JSON Pointer", j.id);
+            }
+            if !value.is_finite() {
+                bail!("job {}: {kind} {pointer} must be a finite number", j.id);
+            }
+        }
+    }
+    for (pointer, min) in &j.json_min {
+        if let Some(max) = j.json_max.get(pointer)
+            && min > max
+        {
+            bail!("job {}: json_min {pointer} ({min}) exceeds json_max ({max})", j.id);
+        }
+    }
+    Ok(())
 }
 
 pub fn sha256_hex(s: &str) -> String {

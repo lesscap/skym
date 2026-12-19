@@ -67,7 +67,7 @@ fn alerts_now(i: &Incident, v: &IncidentView, since: Option<Timestamp>) -> bool 
 }
 
 fn alert(i: &Incident, v: &IncidentView) -> Alert {
-    let link = ["workload", "app", "host"].iter().find_map(|k| v.links.get(*k));
+    let link = ["job", "workload", "app", "host"].iter().find_map(|k| v.links.get(*k));
     Alert {
         id: i.id.map_or_else(String::new, |id| id.to_string()),
         severity: if i.state == State::Resolved { i.peak_severity } else { i.severity },

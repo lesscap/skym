@@ -164,6 +164,6 @@ fn reported(r: &Report, s: &Subject, code: IncidentCode) -> bool {
         Subject::Host(_) => code != IncidentCode::LogUnbounded,
         Subject::Mount { path, .. } => r.host_state.mounts.iter().any(|m| &m.path == path),
         Subject::Workload(k) => r.workloads.iter().any(|w| &w.key == k),
-        Subject::App(_) | Subject::Endpoint(_) | Subject::Unknown(_) => false,
+        Subject::App(_) | Subject::Endpoint(_) | Subject::Job(_) | Subject::Unknown(_) => false,
     }
 }

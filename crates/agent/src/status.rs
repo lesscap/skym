@@ -109,6 +109,7 @@ fn short(subject: &Subject) -> String {
         Subject::Host(_) => "host".into(),
         Subject::Endpoint(url) => url.clone(),
         Subject::App(a) => a.label().to_string(),
+        Subject::Job(id) => id.clone(),
         Subject::Unknown(s) => s.clone(),
     }
 }

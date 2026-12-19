@@ -1,7 +1,8 @@
 use super::snapshot::{MAX_ROWS, Snapshot};
 use super::views;
-use super::{ApiError, AppState, ReportingAddr, ReportingHost};
+use super::{ApiError, AppState, ReportingAddr, ReportingHost, ReportingPinger};
 use crate::alerts::{self, AlertList};
+use crate::evaluate;
 use crate::ingest::{IngestError, MAX_AHEAD, ingest};
 use crate::lifecycle::Incident;
 use crate::store::{history, incidents};
@@ -15,8 +16,8 @@ use skym_core::model::ExceptionClass;
 use skym_core::subject::{AppKey, Subject, WorkloadKey};
 use skym_core::time::parse_since;
 use skym_core::view::{
-    AppList, AppView, ExceptionList, HostList, HostView, IncidentList, IncidentView, Overview,
-    Timeline, WorkloadView,
+    AppList, AppView, ExceptionList, HostList, HostView, IncidentList, IncidentView, JobList,
+    Overview, Timeline, WorkloadView,
 };
 
 type ApiResult<T> = Result<Json<T>, ApiError>;
@@ -36,6 +37,63 @@ pub async fn report(
     }
 }
 
+#[derive(Deserialize)]
+pub struct PingQuery {
+    exit_code: Option<i32>,
+}
+
+pub async fn ping(
+    State(s): State<AppState>,
+    Extension(ReportingPinger(pinger)): Extension<ReportingPinger>,
+    Path(job): Path<String>,
+    Query(q): Query<PingQuery>,
+    body: Bytes,
+) -> ApiResult<Value> {
+    handle_ping(s, pinger, job, q.exit_code.unwrap_or(0), false, body).await
+}
+
+pub async fn ping_fail(
+    State(s): State<AppState>,
+    Extension(ReportingPinger(pinger)): Extension<ReportingPinger>,
+    Path(job): Path<String>,
+    Query(q): Query<PingQuery>,
+    body: Bytes,
+) -> ApiResult<Value> {
+    handle_ping(s, pinger, job, q.exit_code.unwrap_or(1), true, body).await
+}
+
+async fn handle_ping(
+    s: AppState,
+    pinger: crate::config::Pinger,
+    job: String,
+    exit_code: i32,
+    explicit_fail: bool,
+    body: Bytes,
+) -> ApiResult<Value> {
+    if !pinger.allows(&job) {
+        return Err(ApiError::forbidden(format!(
+            "pinger {:?} is not allowed to ping job {job:?}",
+            pinger.name
+        )));
+    }
+    let cfg = s
+        .cfg
+        .jobs
+        .iter()
+        .find(|j| j.id == job)
+        .cloned()
+        .ok_or_else(|| ApiError::not_found(format!("job {job:?} is unknown")))?;
+    let now = Timestamp::now();
+    let outcome = s
+        .store
+        .call(move |c| evaluate::job_ping(c, &cfg, exit_code, explicit_fail, &body, now))
+        .await?;
+    Ok(Json(match outcome.error {
+        Some(error) => json!({ "status": "failed", "error": error }),
+        None => json!({ "status": "ok" }),
+    }))
+}
+
 pub async fn index() -> Json<Value> {
     Json(json!({
         "endpoints": [
@@ -48,7 +106,8 @@ pub async fn index() -> Json<Value> {
             { "path": "/api/hosts/{host}/workloads/{project}/{service}", "answers": "what is going on with this application" },
             { "path": "/api/timeline", "params": "host (required), workload (project/service), since (default 6h), limit", "answers": "when did it start, what else happened" },
             { "path": "/api/incidents", "params": "status (open|resolved, default open), host, code, since (resolved only, default 24h), include_muted (default false), limit (default 100, at most 1000)", "answers": "incident history" },
-            { "path": "/api/exceptions", "params": "host (required), workload, class (application|business), since (default 1h), limit", "answers": "exception groups" }
+            { "path": "/api/exceptions", "params": "host (required), workload, class (application|business), since (default 1h), limit", "answers": "exception groups" },
+            { "path": "/api/jobs", "answers": "configured periodic jobs: schedule, last heartbeat, errors and incidents" }
         ],
         "notes": "Follow `links` in responses instead of building URLs. `open_for` tells new problems from chronic ones."
     }))
@@ -81,6 +140,12 @@ pub async fn overview(State(s): State<AppState>) -> ApiResult<Overview> {
     let open = snap.views(&s, &snap.open);
     let apps = snap.apps(&s, &open);
     Ok(Json(views::overview(&s.cfg, &snap.hosts, &apps, &snap.workloads, &open, snap.now)))
+}
+
+pub async fn jobs(State(s): State<AppState>) -> ApiResult<JobList> {
+    let snap = Snapshot::read(&s).await?;
+    let open = snap.views(&s, &snap.open);
+    Ok(Json(views::jobs(&s.cfg.jobs, &snap.jobs, &open)))
 }
 
 #[derive(Deserialize)]
@@ -185,6 +250,13 @@ pub async fn timeline(
             .iter()
             .filter(|e| e.app.host == host)
             .map(|e| Subject::Endpoint(e.url.clone()).to_string())
+            .chain(
+                s.cfg
+                    .jobs
+                    .iter()
+                    .filter(|j| j.app.as_ref().is_some_and(|a| a.host == host))
+                    .map(|j| Subject::Job(j.id.clone()).to_string()),
+            )
             .collect(),
         Some(_) => Vec::new(),
     };

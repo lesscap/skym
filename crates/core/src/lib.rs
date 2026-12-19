@@ -6,6 +6,7 @@
 pub mod fixtures;
 pub mod judge;
 pub mod model;
+pub mod redact;
 pub mod report;
 pub mod rules;
 pub mod subject;

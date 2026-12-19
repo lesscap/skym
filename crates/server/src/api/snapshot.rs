@@ -6,8 +6,9 @@ use super::views::{self, Context, incident_view};
 use super::{ApiError, AppState, apps};
 use crate::lifecycle::Incident;
 use crate::store::hosts::{HostRow, WorkloadRow};
+use crate::store::jobs::JobRow;
 use crate::store::probes::ProbeRow;
-use crate::store::{history, hosts, incidents, probes};
+use crate::store::{history, hosts, incidents, jobs, probes};
 use jiff::{SignedDuration, Timestamp};
 use skym_core::subject::{HostId, Subject, WorkloadKey};
 use skym_core::view::{AppSummary, EndpointOverview, IncidentView, WorkloadSummary};
@@ -22,17 +23,19 @@ pub struct Snapshot {
     /// Open incidents, muted ones included (mutes live in the configuration).
     pub open: Vec<Incident>,
     probes: BTreeMap<String, ProbeRow>,
+    pub jobs: BTreeMap<String, JobRow>,
     history: History,
     stopped: BTreeMap<WorkloadKey, Timestamp>,
     hosts_seen: BTreeMap<HostId, Timestamp>,
     urls_seen: BTreeMap<String, Timestamp>,
+    jobs_seen: BTreeMap<String, Timestamp>,
     pub now: Timestamp,
 }
 
 impl Snapshot {
     pub async fn read(s: &AppState) -> Result<Snapshot, ApiError> {
         let now = Timestamp::now();
-        let (hosts, workloads, probes, open, history) = s
+        let (hosts, workloads, probes, job_rows, open, history) = s
             .store
             .call(move |c| {
                 let history = History {
@@ -47,6 +50,7 @@ impl Snapshot {
                     hosts::all(c)?,
                     hosts::all_workloads(c)?,
                     probes::all(c)?,
+                    jobs::all(c)?,
                     incidents::listed(c, true, None, None, Timestamp::UNIX_EPOCH, MAX_ROWS)?,
                     history,
                 ))
@@ -59,7 +63,9 @@ impl Snapshot {
                 .collect(),
             hosts_seen: hosts.iter().map(|h| (h.id.clone(), h.first_seen)).collect(),
             urls_seen: probes.iter().map(|p| (p.url.clone(), p.first_seen)).collect(),
+            jobs_seen: job_rows.iter().map(|j| (j.id.clone(), j.first_seen)).collect(),
             probes: probes.into_iter().map(|p| (p.url.clone(), p)).collect(),
+            jobs: job_rows.into_iter().map(|j| (j.id.clone(), j)).collect(),
             hosts,
             workloads,
             open,
@@ -73,8 +79,10 @@ impl Snapshot {
             mutes: &s.cfg.mute,
             stopped: &self.stopped,
             probed: &s.probed,
+            jobs: &s.cfg.jobs,
             hosts_seen: &self.hosts_seen,
             urls_seen: &self.urls_seen,
+            jobs_seen: &self.jobs_seen,
             now: self.now,
         };
         let open: Vec<IncidentView> = self.open.iter().map(|i| incident_view(i, &cx)).collect();

@@ -1,7 +1,7 @@
 //! Background work: heartbeat evaluation, endpoint probes and daily maintenance.
 
 use crate::config::ServerConfig;
-use crate::evaluate::{heartbeat_once, probes_once};
+use crate::evaluate::{heartbeat_once, jobs_once, probes_once};
 use crate::lifecycle;
 use crate::probe::{self, Prober};
 use crate::store::{Store, history, hosts, incidents};
@@ -18,6 +18,7 @@ pub fn heartbeat_period(report_interval: SignedDuration) -> Duration {
 
 pub fn spawn(store: Store, cfg: Arc<ServerConfig>, started: Timestamp) {
     spawn_probes(store.clone(), cfg.clone());
+    spawn_jobs(store.clone(), cfg.clone());
     let beat = store.clone();
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(heartbeat_period(cfg.report_interval));
@@ -63,6 +64,24 @@ fn spawn_probes(store: Store, cfg: Arc<ServerConfig>) {
             let run = store.call(move |c| probes_once(c, &endpoints, &probed, Timestamp::now()));
             if let Err(e) = run.await {
                 tracing::error!("probes: {e:#}");
+            }
+        }
+    });
+}
+
+/// Checks every configured periodic job for overdue heartbeats every 15s (and retires jobs
+/// removed from the configuration even when none are left).
+fn spawn_jobs(store: Store, cfg: Arc<ServerConfig>) {
+    let jobs = Arc::new(cfg.jobs.clone());
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_secs(15));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            tick.tick().await;
+            let jobs = jobs.clone();
+            let run = store.call(move |c| jobs_once(c, &jobs, Timestamp::now()));
+            if let Err(e) = run.await {
+                tracing::error!("jobs: {e:#}");
             }
         }
     });

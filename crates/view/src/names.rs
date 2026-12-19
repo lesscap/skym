@@ -10,6 +10,7 @@ pub fn full(subject: &Subject) -> String {
         Subject::Host(_) => "host".into(),
         Subject::Endpoint(url) => url.clone(),
         Subject::App(a) => a.label().to_string(),
+        Subject::Job(id) => id.clone(),
         Subject::Unknown(s) => s.clone(),
     }
 }
@@ -31,7 +32,7 @@ pub fn short(subject: &Subject) -> String {
 pub fn what(subject: &Subject) -> String {
     match subject {
         Subject::Workload(k) => k.service.clone(),
-        Subject::Endpoint(_) | Subject::Mount { .. } => short(subject),
+        Subject::Endpoint(_) | Subject::Mount { .. } | Subject::Job(_) => short(subject),
         Subject::Host(_) | Subject::App(_) | Subject::Unknown(_) => String::new(),
     }
 }

@@ -21,6 +21,7 @@ curl -fsS -H "Authorization: Bearer $SKYM_TOKEN" "$SKYM_URL/api/overview"
 - `/api/timeline?host=…`: incident changes and events (deploys, restarts, OOM kills, reboots) by time.
 - `/api/incidents`: incident history, resolved and muted ones included on request.
 - `/api/exceptions?host=…`: failures applications reported, grouped, with a sample.
+- `/api/jobs`: periodic jobs watched by push heartbeats, their last ping, error and output snippet.
 
 Responses carry `links` to drill down; `GET /api` lists parameters. Fields, parameters and incident codes: [reference.md](reference.md).
 

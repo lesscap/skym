@@ -6,7 +6,7 @@ mod handlers;
 mod snapshot;
 pub mod views;
 
-use crate::config::{Endpoint, ServerConfig, sha256_hex};
+use crate::config::{Endpoint, Pinger, ServerConfig, sha256_hex};
 use crate::store::Store;
 use axum::extract::{ConnectInfo, DefaultBodyLimit, Request, State};
 use axum::http::{HeaderMap, StatusCode, header};
@@ -26,9 +26,10 @@ use tower_http::limit::RequestBodyLimitLayer;
 pub struct AppState {
     pub store: Store,
     pub cfg: Arc<ServerConfig>,
-    /// Token hash → host id, token hash → reader name.
+    /// Token hash → host id, token hash → reader name, token hash → pinger.
     pub hosts: Arc<HashMap<String, HostId>>,
     pub readers: Arc<HashMap<String, String>>,
+    pub pingers: Arc<HashMap<String, Pinger>>,
     pub started: Timestamp,
     /// Every URL probed (`ServerConfig::probed`), worked out once.
     pub probed: Arc<Vec<Endpoint>>,
@@ -39,12 +40,14 @@ impl AppState {
         let hosts = cfg.hosts.iter().map(|h| (h.token_sha256.clone(), h.id.clone())).collect();
         let readers =
             cfg.readers.iter().map(|r| (r.token_sha256.clone(), r.name.clone())).collect();
+        let pingers = cfg.pingers.iter().map(|p| (p.token_sha256.clone(), p.clone())).collect();
         AppState {
             store,
             probed: Arc::new(cfg.probed()),
             cfg: Arc::new(cfg),
             hosts: Arc::new(hosts),
             readers: Arc::new(readers),
+            pingers: Arc::new(pingers),
             started,
         }
     }
@@ -58,6 +61,11 @@ pub fn router(state: AppState) -> Router {
         .layer(DefaultBodyLimit::max(32 << 20)) // decompressed JSON
         .layer(RequestDecompressionLayer::new())
         .layer(RequestBodyLimitLayer::new(2 << 20)); // compressed body
+    let ping = Router::new()
+        .route("/api/ping/{job}", post(handlers::ping))
+        .route("/api/ping/{job}/fail", post(handlers::ping_fail))
+        .route_layer(middleware::from_fn_with_state(state.clone(), require_pinger))
+        .layer(DefaultBodyLimit::max(16 << 10));
     let read = Router::new()
         .route("/api", get(handlers::index))
         .route("/api/overview", get(handlers::overview))
@@ -71,10 +79,12 @@ pub fn router(state: AppState) -> Router {
         .route("/api/apps", get(handlers::apps))
         .route("/api/apps/{host}/{project}", get(handlers::app))
         .route("/api/apps/{host}/{project}/{service}", get(handlers::lone_app))
+        .route("/api/jobs", get(handlers::jobs))
         .route_layer(middleware::from_fn_with_state(state.clone(), require_reader));
     Router::new()
         .route("/healthz", get(|| async { "ok" }))
         .merge(report)
+        .merge(ping)
         .merge(read)
         .with_state(state)
 }
@@ -132,6 +142,25 @@ async fn require_reader(State(state): State<AppState>, request: Request, next: N
     }
 }
 
+/// The authenticated pinger for `POST /api/ping/{job}`.
+#[derive(Clone)]
+pub struct ReportingPinger(pub Pinger);
+
+async fn require_pinger(
+    State(state): State<AppState>,
+    mut request: Request,
+    next: Next,
+) -> Response {
+    match token_hash(request.headers()).and_then(|h| state.pingers.get(&h).cloned()) {
+        Some(pinger) => {
+            tracing::debug!(pinger = pinger.name, path = %request.uri().path(), "ping");
+            request.extensions_mut().insert(ReportingPinger(pinger));
+            next.run(request).await
+        }
+        None => ApiError::unauthorized().into_response(),
+    }
+}
+
 #[derive(Debug)]
 pub struct ApiError {
     status: StatusCode,
@@ -147,6 +176,10 @@ impl ApiError {
     pub fn unauthorized() -> Self {
         let message = "a valid token is required".into();
         ApiError { status: StatusCode::UNAUTHORIZED, error: "unauthorized", message }
+    }
+
+    pub fn forbidden(message: impl Into<String>) -> Self {
+        ApiError { status: StatusCode::FORBIDDEN, error: "forbidden", message: message.into() }
     }
 
     pub fn not_found(message: impl Into<String>) -> Self {

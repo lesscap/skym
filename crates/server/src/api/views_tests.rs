@@ -63,12 +63,15 @@ impl Views {
     }
 
     fn of(&self, i: &Incident, now: Timestamp) -> IncidentView {
+        let jobs_seen = BTreeMap::new();
         let cx = Context {
             mutes: &self.mutes,
             stopped: &self.stopped,
             probed: &self.probed,
+            jobs: &[],
             hosts_seen: &self.hosts_seen,
             urls_seen: &self.urls_seen,
+            jobs_seen: &jobs_seen,
             now,
         };
         incident_view(i, &cx)

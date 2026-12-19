@@ -2725,6 +2725,7 @@ name = "skym-core"
 version = "0.1.0"
 dependencies = [
  "jiff",
+ "regex",
  "schemars",
  "serde",
  "serde_json",
